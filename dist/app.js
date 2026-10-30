@@ -1,4 +1,5 @@
 import { buildLibrary, escapeHTML as esc, isImage, naturalSort, normalizeSmb, progressFor, spreadIndices } from './core.js';
+import { restoreAuthorizedSources } from './permissions.js';
 
 const $ = id => document.getElementById(id);
 const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -18,6 +19,7 @@ const state = loadState();
 const libraries = new Map();
 const handles = new Map();
 const rawSources = new Map();
+const sourceStatus = new Map();
 const urls = new Map();
 let dbPromise;
 let busy = false;
@@ -129,6 +131,7 @@ async function registerSource(entries, name, handle = null, existingId = null, s
   source.smb = smb || source.smb || '';
   source.pageCount = entries.length;
   source.lastOpened = Date.now();
+  sourceStatus.set(source.id, 'ready');
   if (!existing) state.sources.push(source);
   rawSources.set(source.id, entries);
   const grouped = buildLibrary(entries, name, source.id, source.grouping);
@@ -159,7 +162,7 @@ async function chooseDirectory({ fallback = false, sourceId = null, smb = '' } =
     if (await registerSource(entries, handle.name, handle, sourceId, smb)) toast(`已打开 ${handle.name} · ${entries.length} 张图片${skipped ? `，${skipped} 个目录无法读取` : ''}`);
   } catch (error) {
     if (error.name !== 'AbortError') toast('目录暂时无法读取，请确认 SMB 已连接，或使用“兼容目录选择”。', 7000);
-  } finally { busy = false; pendingSmb = ''; }
+  } finally { busy = false; pendingSmb = ''; renderSourceRows(); }
 }
 
 $('folderInput').addEventListener('change', async event => {
@@ -171,7 +174,7 @@ $('folderInput').addEventListener('change', async event => {
     const entries = files.filter(f => isImage(f.name)).map(file => ({ path: file.webkitRelativePath.split('/').slice(1).join('/') || file.name, getFile: async () => file }));
     if (await registerSource(entries, root, null, event.target.dataset.sourceId || null, pendingSmb)) toast(`已在本机打开 ${entries.length} 张图片，无需上传。`);
   } catch { toast('目录读取失败，请重新选择。'); }
-  finally { busy = false; pendingSmb = ''; event.target.value = ''; }
+  finally { busy = false; pendingSmb = ''; event.target.value = ''; renderSourceRows(); }
 });
 $('imageInput').addEventListener('change', async event => {
   const files = [...event.target.files].filter(f => isImage(f.name));
@@ -187,15 +190,21 @@ async function reconnect(id) {
   if (!handle) return chooseDirectory({ fallback: !('showDirectoryPicker' in window), sourceId:id, smb:sourceFor(id)?.smb || '' });
   if (busy) return;
   try {
-    if (await handle.requestPermission({mode:'read'}) !== 'granted') { toast('请允许目录读取，或重新选择同一个漫画文件夹。'); return; }
+    if (await handle.requestPermission({mode:'read'}) !== 'granted') { sourceStatus.set(id,'denied');renderSourceRows();toast('请允许目录读取，或重新选择同一个漫画文件夹。'); return; }
     busy = true; toast('正在重新打开书库…', 20000);
+    sourceStatus.set(id,'loading');renderSourceRows();
     const {entries, skipped} = await scanHandle(handle);
     if (await registerSource(entries, handle.name, handle, id, sourceFor(id)?.smb || '')) toast(`书库已连接${skipped ? `，${skipped} 个目录不可读` : ''}，可以接着上次阅读。`);
-  } catch { toast('书库不可用。请确认共享盘已挂载，或用“添加文件夹”重新选择目录。', 7000); }
-  finally { busy = false; }
+  } catch { sourceStatus.set(id,'unavailable');toast('书库不可用。请确认共享盘已挂载，或用“添加文件夹”重新选择目录。', 7000); }
+  finally { if(!libraries.has(id) && sourceStatus.get(id)==='loading')sourceStatus.set(id,'unavailable');busy = false;renderSourceRows(); }
+}
+function sourceConnectionLabel(source) {
+  if (libraries.has(source.id)) return '已连接';
+  const labels = { checking:'检查目录权限…', loading:'正在自动恢复…', prompt:'需要点击确认访问', denied:'读取权限未允许', unavailable:'目录不可用，请检查挂载', reselect:'此浏览器需要重新选择目录' };
+  return labels[sourceStatus.get(source.id)] || '等待自动恢复';
 }
 function renderSourceRows() {
-  $('sourceList').innerHTML = state.sources.map(s => `<div class="source-row">${icon(s.smb?'server':'folder')}<div class="source-label"><strong>${esc(s.name)}</strong><small>${s.demo?'示例书库 · 不含真实漫画':`${s.smb?'SMB 目录':'本地目录'} · ${s.pageCount || 0} 张图片 · ${libraries.has(s.id)?'已连接':'等待重新授权'}`}</small></div>${s.demo?'':`<select data-group="${esc(s.id)}" aria-label="${esc(s.name)} 的目录识别"><option value="auto" ${s.grouping==='auto'?'selected':''}>自动识别</option><option value="single" ${s.grouping==='single'?'selected':''}>作为单本</option><option value="multiple" ${s.grouping==='multiple'?'selected':''}>作为多本</option></select><button class="button outline" data-reconnect="${esc(s.id)}">${libraries.has(s.id)?'刷新目录':handles.has(s.id)?'重新授权':'重新选择'}</button>`}<button class="icon-button" data-remove="${esc(s.id)}" aria-label="从书架移除 ${esc(s.name)}">${icon('close')}</button></div>`).join('');
+  $('sourceList').innerHTML = state.sources.map(s => `<div class="source-row">${icon(s.smb?'server':'folder')}<div class="source-label"><strong>${esc(s.name)}</strong><small>${s.demo?'示例书库 · 不含真实漫画':`${s.smb?'SMB 目录':'本地目录'} · ${s.pageCount || 0} 张图片 · ${sourceConnectionLabel(s)}`}</small></div>${s.demo?'':`<select data-group="${esc(s.id)}" aria-label="${esc(s.name)} 的目录识别" ${busy?'disabled':''}><option value="auto" ${s.grouping==='auto'?'selected':''}>自动识别</option><option value="single" ${s.grouping==='single'?'selected':''}>作为单本</option><option value="multiple" ${s.grouping==='multiple'?'selected':''}>作为多本</option></select><button class="button outline" data-reconnect="${esc(s.id)}" ${busy?'disabled':''}>${sourceStatus.get(s.id)==='loading'?'恢复中…':libraries.has(s.id)?'刷新目录':handles.has(s.id)?'确认访问':'重新选择'}</button>`}<button class="icon-button" data-remove="${esc(s.id)}" ${busy?'disabled':''} aria-label="从书架移除 ${esc(s.name)}">${icon('close')}</button></div>`).join('');
 }
 
 function renderLibrary() {
@@ -206,7 +215,7 @@ function renderLibrary() {
   filtered.sort((a,b) => $('sort').value === 'name' ? naturalSort(a.title,b.title) : (state.history[b.id]?.time||0)-(state.history[a.id]?.time||0) || naturalSort(a.title,b.title));
   $('bookCount').textContent = String(all.length).padStart(2,'0');
   $('navBookCount').textContent = all.length;
-  $('shelfDescription').textContent = all.length ? `${all.length} 本漫画，${all.reduce((n,b)=>n+b.chapters.length,0)} 个章节。选一本，进入故事。` : state.sources.length ? '重新连接上方目录，就能接着上次阅读。' : '为喜欢的故事，留一个位置。';
+  $('shelfDescription').textContent = all.length ? `${all.length} 本 · ${all.reduce((n,b)=>n+b.chapters.length,0)} 个章节` : state.sources.length ? '打开网页时自动恢复已授权的目录；需要确认的目录会显示在下方。' : '选择漫画总目录或单本漫画文件夹';
   $('emptyState').hidden = all.length > 0 || !!query;
   $('bookGrid').innerHTML = filtered.map(book => {
     const h = state.history[book.id];
@@ -219,7 +228,7 @@ function renderLibrary() {
   }
   const latest = Object.entries(state.history).filter(([id]) => findBook(id)).sort((a,b)=>b[1].time-a[1].time)[0];
   $('continueSection').hidden = !latest || !!query;
-  $('continueSection').innerHTML = latest ? `<div class="continue-card">${icon('book')}<div><small>CONTINUE YOUR STORY</small><h3>${esc(latest[1].title)}</h3><p>${esc(latest[1].chapterTitle)} · 第 ${latest[1].page+1} 页</p></div><button class="button primary" data-book="${esc(latest[0])}">继续阅读 ${icon('arrow')}</button></div>` : '';
+  $('continueSection').innerHTML = latest ? `<div class="continue-card"><div><h3>${esc(latest[1].title)}</h3><p>${esc(latest[1].chapterTitle)} · 第 ${latest[1].page+1} 页</p></div><button class="button primary" data-book="${esc(latest[0])}">继续阅读</button></div>` : '';
   setupCovers();
 }
 function setupCovers() {
@@ -462,8 +471,8 @@ $('sourceList').addEventListener('change',event=>{
   if(rawSources.has(id)){const list=buildLibrary(rawSources.get(id),source.name,id,source.grouping);libraries.set(id,list);source.bookCount=list.length;}
   save();renderLibrary();
 });
-for(const id of ['navConnections','mobileConnections','heroSmb'])$(id).onclick=showSmb;
-for(const id of ['helpButton','mobileHelp'])$(id).onclick=()=>$('helpDialog').showModal();
+for(const id of ['navConnections','mobileConnections','heroSmb']){const button=$(id);if(button)button.onclick=showSmb;}
+for(const id of ['helpButton','mobileHelp']){const button=$(id);if(button)button.onclick=()=>$('helpDialog').showModal();}
 $('fallbackButton').onclick=()=>chooseDirectory({fallback:true});
 $('pickImages').onclick=()=>{$('helpDialog').close();$('imageInput').click();};
 $('saveSmb').onclick=()=>{const address=validateSmb();if(address){recordSmb(address);toast('地址已保存在本机。连接系统共享盘后，再选择目录。');}};
@@ -520,8 +529,21 @@ async function init(){
   if(!hasSavedState && window.matchMedia('(max-width:600px)').matches)state.settings.mode='single';
   if(state.sources.some(s=>s.demo))loadDemo(false);
   renderLibrary();renderHistory();
+  busy = true;
   try{for(const record of await dbGetAll())if(sourceFor(record.id))handles.set(record.id,record.handle);}catch{/* Safari and private mode can keep metadata without handles. */}
-  renderSourceRows();
+  try {
+    const result = await restoreAuthorizedSources({
+      sources: [...state.sources], handles, isConnected: id => libraries.has(id),
+      onStatus: (id,status) => {sourceStatus.set(id,status);renderSourceRows();},
+      load: async (source,handle) => {
+        if(!sourceFor(source.id))return false;
+        const {entries,skipped} = await scanHandle(handle);
+        if(!sourceFor(source.id) || !entries.length || skipped)return false;
+        return registerSource(entries,handle.name,handle,source.id,source.smb || '');
+      }
+    });
+    if(result.restored.length)toast(`已自动恢复 ${result.restored.length} 个书库，可以继续阅读。`);
+  } finally {busy=false;renderLibrary();renderHistory();}
   if(!storageAvailable)toast('此浏览器限制了本地存储，阅读记录可能无法保留。',7000);
 }
 init().catch(()=>toast('本地记录读取失败。可以重新添加漫画目录继续使用。'));
