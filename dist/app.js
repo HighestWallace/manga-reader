@@ -1,0 +1,527 @@
+import { buildLibrary, escapeHTML as esc, isImage, naturalSort, normalizeSmb, progressFor, spreadIndices } from './core.js';
+
+const $ = id => document.getElementById(id);
+const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const STORAGE = 'manxia.state.v1';
+const defaults = { sources: [], history: {}, smb: [], lastSmb: '', settings: { mode: 'spread', direction: 'rtl', coverAlone: true, width: 85 } };
+let storageAvailable = true;
+let hasSavedState = false;
+function loadState() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORAGE) || 'null');
+    if (!s) return structuredClone(defaults);
+    hasSavedState = true;
+    return { ...structuredClone(defaults), ...s, sources: Array.isArray(s.sources) ? s.sources : [], smb: Array.isArray(s.smb) ? s.smb : [], history: s.history || {}, settings: { ...defaults.settings, ...s.settings } };
+  } catch { storageAvailable = false; return structuredClone(defaults); }
+}
+const state = loadState();
+const libraries = new Map();
+const handles = new Map();
+const rawSources = new Map();
+const urls = new Map();
+let dbPromise;
+let busy = false;
+let pendingSmb = '';
+let activeView = 'library';
+let reader = null;
+let renderToken = 0;
+let scrollObserver;
+let scrollFrame = 0;
+let toastTimer;
+let historyTimer;
+let thumbnailObserver;
+
+function save() {
+  try { localStorage.setItem(STORAGE, JSON.stringify(state)); }
+  catch { storageAvailable = false; toast('浏览器未能保存记录。请检查网站存储权限或剩余空间。'); }
+}
+function toast(message, duration = 4500) {
+  clearTimeout(toastTimer); $('toast').textContent = message; $('toast').hidden = false;
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, duration);
+}
+function openDB() {
+  if (!dbPromise) dbPromise = new Promise((resolve, reject) => {
+    const request = indexedDB.open('manxia-local-library', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('roots');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  return dbPromise;
+}
+async function dbGetAll() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction('roots').objectStore('roots').getAll();
+    req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+  });
+}
+async function dbPut(id, handle) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('roots', 'readwrite'); tx.objectStore('roots').put({ id, handle }, id);
+    tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
+  });
+}
+async function dbDelete(id) {
+  try {
+    const db = await openDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('roots', 'readwrite'); tx.objectStore('roots').delete(id);
+      tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+    });
+  } catch { /* Metadata remains usable even when directory handles cannot be stored. */ }
+}
+function books() { return [...libraries.values()].flat(); }
+function findBook(id) { return books().find(b => b.id === id); }
+function sourceFor(id) { return state.sources.find(s => s.id === id); }
+function dateLabel(time) { return new Date(time).toLocaleString('zh-CN', { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' }); }
+function displayAddress(address) { try { return decodeURI(address); } catch { return address; } }
+function revokeSource(id) {
+  for (const [key, url] of urls) if (key.startsWith(`${id}:`)) { URL.revokeObjectURL(url); urls.delete(key); }
+}
+async function pageURL(page, sourceId) {
+  const key = `${sourceId}:${page.path}`;
+  if (urls.has(key)) return urls.get(key);
+  const file = await page.getFile();
+  const url = URL.createObjectURL(file);
+  urls.set(key, url);
+  if (urls.size > 100) {
+    const visible = new Set([...document.images].map(img => img.src));
+    for (const [oldKey, oldURL] of urls) {
+      if (urls.size <= 60) break;
+      if (!visible.has(oldURL) && oldKey !== key) { URL.revokeObjectURL(oldURL); urls.delete(oldKey); }
+    }
+  }
+  return url;
+}
+
+async function scanHandle(handle) {
+  const entries = []; let skipped = 0; let directories = 0;
+  async function walk(dir, prefix = '', depth = 0) {
+    if (depth > 60) { skipped++; return; }
+    for await (const [name, child] of dir.entries()) {
+      if (name.startsWith('.')) continue;
+      const path = prefix + name;
+      if (child.kind === 'directory') {
+        directories++;
+        if (directories % 50 === 0) toast(`正在整理 ${handle.name}…已找到 ${entries.length} 张图片`, 10000);
+        try { await walk(child, path + '/', depth + 1); } catch { skipped++; }
+      } else if (isImage(path)) entries.push({ path, getFile: () => child.getFile() });
+    }
+  }
+  await walk(handle);
+  return { entries, skipped };
+}
+
+async function registerSource(entries, name, handle = null, existingId = null, smb = '') {
+  if (!entries.length) { toast('这个目录里没有支持的漫画图片。支持 JPG、PNG、WEBP、GIF、AVIF、BMP。'); return false; }
+  let existing = existingId ? sourceFor(existingId) : null;
+  if (!existing && handle) {
+    for (const [id, old] of handles) {
+      try { if (await old.isSameEntry(handle)) { existing = sourceFor(id); break; } } catch { /* Reauthorization will handle unavailable roots. */ }
+    }
+  }
+  // Safari has no persistent handles. Re-selecting the same named root restores its records.
+  if (!existing) existing = state.sources.find(s => s.name === name && (s.smb || '') === smb);
+  const source = existing || { id: crypto.randomUUID(), name, addedAt: Date.now(), grouping:'auto' };
+  if (existing) revokeSource(source.id);
+  source.kind = handle ? 'handle' : 'files';
+  source.smb = smb || source.smb || '';
+  source.pageCount = entries.length;
+  source.lastOpened = Date.now();
+  if (!existing) state.sources.push(source);
+  rawSources.set(source.id, entries);
+  const grouped = buildLibrary(entries, name, source.id, source.grouping);
+  source.bookCount = grouped.length;
+  libraries.set(source.id, grouped);
+  if (handle) {
+    handles.set(source.id, handle);
+    try { await dbPut(source.id, handle); } catch { toast('已打开目录；此浏览器无法记住目录授权，下次请重新选择。'); }
+  }
+  if (source.smb) { recordSmb(source.smb, true); }
+  save(); renderLibrary(); renderHistory();
+  return true;
+}
+
+async function chooseDirectory({ fallback = false, sourceId = null, smb = '' } = {}) {
+  if (busy) return toast('正在整理目录，请稍候。');
+  pendingSmb = smb;
+  if (fallback || !('showDirectoryPicker' in window)) {
+    $('folderInput').dataset.sourceId = sourceId || '';
+    $('folderInput').value = '';
+    $('folderInput').click();
+    return;
+  }
+  try {
+    const handle = await window.showDirectoryPicker({ id:'manxia-manga-library', mode:'read' });
+    busy = true; toast('正在整理漫画目录…', 20000);
+    const { entries, skipped } = await scanHandle(handle);
+    if (await registerSource(entries, handle.name, handle, sourceId, smb)) toast(`已打开 ${handle.name} · ${entries.length} 张图片${skipped ? `，${skipped} 个目录无法读取` : ''}`);
+  } catch (error) {
+    if (error.name !== 'AbortError') toast('目录暂时无法读取，请确认 SMB 已连接，或使用“兼容目录选择”。', 7000);
+  } finally { busy = false; pendingSmb = ''; }
+}
+
+$('folderInput').addEventListener('change', async event => {
+  const files = [...event.target.files];
+  if (!files.length) return;
+  busy = true;
+  try {
+    const root = files[0].webkitRelativePath.split('/')[0] || '本地漫画';
+    const entries = files.filter(f => isImage(f.name)).map(file => ({ path: file.webkitRelativePath.split('/').slice(1).join('/') || file.name, getFile: async () => file }));
+    if (await registerSource(entries, root, null, event.target.dataset.sourceId || null, pendingSmb)) toast(`已在本机打开 ${entries.length} 张图片，无需上传。`);
+  } catch { toast('目录读取失败，请重新选择。'); }
+  finally { busy = false; pendingSmb = ''; event.target.value = ''; }
+});
+$('imageInput').addEventListener('change', async event => {
+  const files = [...event.target.files].filter(f => isImage(f.name));
+  if (!files.length) return;
+  const name = files[0].name.replace(/\.[^.]+$/, '') + ' · 图片选集';
+  const entries = files.map(file => ({ path: file.name, getFile: async () => file }));
+  if (await registerSource(entries, name)) toast(`已打开 ${files.length} 张图片；本入口按单话阅读。`);
+  event.target.value = '';
+});
+
+async function reconnect(id) {
+  const handle = handles.get(id);
+  if (!handle) return chooseDirectory({ fallback: !('showDirectoryPicker' in window), sourceId:id, smb:sourceFor(id)?.smb || '' });
+  if (busy) return;
+  try {
+    if (await handle.requestPermission({mode:'read'}) !== 'granted') { toast('请允许目录读取，或重新选择同一个漫画文件夹。'); return; }
+    busy = true; toast('正在重新打开书库…', 20000);
+    const {entries, skipped} = await scanHandle(handle);
+    if (await registerSource(entries, handle.name, handle, id, sourceFor(id)?.smb || '')) toast(`书库已连接${skipped ? `，${skipped} 个目录不可读` : ''}，可以接着上次阅读。`);
+  } catch { toast('书库不可用。请确认共享盘已挂载，或用“添加文件夹”重新选择目录。', 7000); }
+  finally { busy = false; }
+}
+function renderSourceRows() {
+  $('sourceList').innerHTML = state.sources.map(s => `<div class="source-row">${icon(s.smb?'server':'folder')}<div class="source-label"><strong>${esc(s.name)}</strong><small>${s.demo?'示例书库 · 不含真实漫画':`${s.smb?'SMB 目录':'本地目录'} · ${s.pageCount || 0} 张图片 · ${libraries.has(s.id)?'已连接':'等待重新授权'}`}</small></div>${s.demo?'':`<select data-group="${esc(s.id)}" aria-label="${esc(s.name)} 的目录识别"><option value="auto" ${s.grouping==='auto'?'selected':''}>自动识别</option><option value="single" ${s.grouping==='single'?'selected':''}>作为单本</option><option value="multiple" ${s.grouping==='multiple'?'selected':''}>作为多本</option></select><button class="button outline" data-reconnect="${esc(s.id)}">${libraries.has(s.id)?'刷新目录':handles.has(s.id)?'重新授权':'重新选择'}</button>`}<button class="icon-button" data-remove="${esc(s.id)}" aria-label="从书架移除 ${esc(s.name)}">${icon('close')}</button></div>`).join('');
+}
+
+function renderLibrary() {
+  renderSourceRows();
+  const all = books();
+  const query = $('search').value.trim().toLocaleLowerCase();
+  const filtered = all.filter(b => b.title.toLocaleLowerCase().includes(query));
+  filtered.sort((a,b) => $('sort').value === 'name' ? naturalSort(a.title,b.title) : (state.history[b.id]?.time||0)-(state.history[a.id]?.time||0) || naturalSort(a.title,b.title));
+  $('bookCount').textContent = String(all.length).padStart(2,'0');
+  $('navBookCount').textContent = all.length;
+  $('shelfDescription').textContent = all.length ? `${all.length} 本漫画，${all.reduce((n,b)=>n+b.chapters.length,0)} 个章节。选一本，进入故事。` : state.sources.length ? '重新连接上方目录，就能接着上次阅读。' : '为喜欢的故事，留一个位置。';
+  $('emptyState').hidden = all.length > 0 || !!query;
+  $('bookGrid').innerHTML = filtered.map(book => {
+    const h = state.history[book.id];
+    return `<button class="book-card" data-book="${esc(book.id)}" aria-label="阅读 ${esc(book.title)}"><div class="book-cover"><img data-cover="${esc(book.id)}" alt="${esc(book.title)} 封面" loading="lazy"><span class="book-tag">${sourceFor(book.sourceId)?.demo?'示例':book.chapters.length+' 话'}</span></div><h3>${esc(book.title)}</h3><p>${h?`${esc(h.chapterTitle)} · 第 ${h.page+1} 页`:`${book.chapters.length} 话 · ${book.pageCount} 页`}</p>${h?'<div class="book-progress"><span></span></div>':''}</button>`;
+  }).join('') || (query ? '<p class="no-results">没有找到这本漫画，换个名字试试。</p>' : '');
+  // CSP disallows inline styles: progress values are assigned as DOM properties.
+  for (const bar of $('bookGrid').querySelectorAll('.book-progress>span')) {
+    const id = bar.closest('[data-book]').dataset.book;
+    bar.style.width = `${Math.min(100,state.history[id]?.percent || 0)}%`;
+  }
+  const latest = Object.entries(state.history).filter(([id]) => findBook(id)).sort((a,b)=>b[1].time-a[1].time)[0];
+  $('continueSection').hidden = !latest || !!query;
+  $('continueSection').innerHTML = latest ? `<div class="continue-card">${icon('book')}<div><small>CONTINUE YOUR STORY</small><h3>${esc(latest[1].title)}</h3><p>${esc(latest[1].chapterTitle)} · 第 ${latest[1].page+1} 页</p></div><button class="button primary" data-book="${esc(latest[0])}">继续阅读 ${icon('arrow')}</button></div>` : '';
+  setupCovers();
+}
+function setupCovers() {
+  thumbnailObserver?.disconnect();
+  thumbnailObserver = new IntersectionObserver(items => {
+    for (const item of items) if (item.isIntersecting) {
+      const img = item.target; thumbnailObserver.unobserve(img);
+      const b = findBook(img.dataset.cover);
+      if (!b) continue;
+      pageURL(b.chapters[0].pages[0], b.sourceId).then(url=>{ if(img.isConnected) img.src=url; }).catch(()=>{img.alt='封面暂不可用，请重新连接目录';});
+    }
+  }, {rootMargin:'200px'});
+  document.querySelectorAll('img[data-cover]').forEach(img=>thumbnailObserver.observe(img));
+}
+function renderHistory() {
+  const list = Object.entries(state.history).sort((a,b)=>b[1].time-a[1].time);
+  $('historyList').innerHTML = list.length ? list.map(([id,h]) => `<article class="history-row"><div><h3>${esc(h.title)}</h3><p>${esc(h.chapterTitle)} · 第 ${h.page+1} 页 · 已读 ${h.percent||0}%</p><small>${dateLabel(h.time)}${findBook(id)?'':' · 目录尚未连接'}</small></div><button class="button outline" data-resume="${esc(id)}">${findBook(id)?'继续阅读':'连接目录'}</button><button class="icon-button" data-forget="${esc(id)}" aria-label="移除 ${esc(h.title)} 的阅读记录">${icon('trash')}</button></article>`).join('') : '<div class="empty-state"><div class="empty-icon">'+icon('history')+'</div><h3>还没有阅读足迹</h3><p>翻开一本漫画，漫匣会为你记住这一页。</p></div>';
+}
+function switchView(view) {
+  activeView = view;
+  $('libraryView').hidden=view!=='library'; $('historyView').hidden=view!=='history';
+  document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));
+  if(view==='history') renderHistory();
+}
+
+function recordSmb(address, connected=false) {
+  const item = state.smb.find(x=>x.address===address);
+  if(item){item.time=Date.now(); if(connected)item.connectedAt=Date.now();}
+  else state.smb.unshift({address,time:Date.now(),connectedAt:connected?Date.now():null});
+  state.smb.sort((a,b)=>b.time-a.time); state.smb=state.smb.slice(0,30); state.lastSmb=address; save(); renderSmbHistory();
+}
+function validateSmb() {
+  try { const address=normalizeSmb($('smbAddress').value); $('smbError').textContent=''; return address; }
+  catch(error){$('smbError').textContent=error.message; return null;}
+}
+function showSmb() { $('smbAddress').value=state.lastSmb; $('smbError').textContent=''; renderSmbHistory(); $('smbDialog').showModal(); }
+function renderSmbHistory() {
+  $('smbHistory').innerHTML=state.smb.map((s,i)=>`<div class="smb-history-row"><button data-smb="${i}"><strong>${esc(displayAddress(s.address))}</strong><small>${s.connectedAt?'最近打开目录 '+dateLabel(s.connectedAt):'已保存地址 · 等待选择挂载目录'}</small></button><button class="icon-button" data-delete-smb="${i}" aria-label="删除此 SMB 地址">${icon('trash')}</button></div>`).join('') || '<p class="muted">还没有保存的地址。</p>';
+}
+
+function rememberPosition() {
+  if(!reader || reader.restoring) return;
+  const {book,chapter,page}=reader;
+  const c=book.chapters[chapter];
+  const existing=state.history[book.id];
+  state.history[book.id]={sourceId:book.sourceId,title:book.title,bookKey:book.key,chapterPath:c.path,chapterTitle:c.title,chapterIndex:chapter,page,pageName:c.pages[page].name,totalPages:c.pages.length,percent:progressFor(book,chapter,page),time:Date.now(),offset:state.settings.mode==='scroll' ? (reader.offset||0) : 0};
+  // Save immediately on navigation; throttle continuous scroll writes.
+  if(existing?.page===page && state.settings.mode==='scroll') {clearTimeout(historyTimer);historyTimer=setTimeout(save,250);} else save();
+}
+
+async function openBook(id, chapterOverride = null) {
+  const book=findBook(id);
+  if(!book) return toast('请先重新连接这本漫画的目录。');
+  if(reader) rememberPosition();
+  const history=state.history[id];
+  let chapter=chapterOverride ?? (history ? book.chapters.findIndex(c=>c.path===history.chapterPath) : 0);
+  chapter=Math.max(0,Math.min(chapter,book.chapters.length-1));
+  const page=chapterOverride===null && history && book.chapters[chapter].path===history.chapterPath ? Math.max(0,book.chapters[chapter].pages.findIndex(p=>p.name===history.pageName)) : 0;
+  reader={book,chapter,page,offset:chapterOverride===null?(history?.offset||0):0,restoring:false};
+  $('reader').hidden=false; $('appShell').inert=true; $('folderInput').inert=true; $('imageInput').inert=true; document.body.style.overflow='hidden';
+  $('readerBookTitle').textContent=book.title;
+  $('chapterPanel').hidden=true; $('readerSettings').hidden=true;
+  setControls(true);
+  await renderReader();
+  $('readerViewport').focus({preventScroll:true});
+}
+
+function imageError(container, retry) {
+  container.className='image-error';
+  container.replaceChildren();
+  const text=document.createElement('p'); text.textContent='图片暂时无法读取。请确认文件或 SMB 共享盘仍然可用。';
+  const button=document.createElement('button'); button.textContent='重新读取本页'; button.onclick=retry;
+  container.append(text,button);
+}
+async function renderReader() {
+  if(!reader)return;
+  const token=++renderToken;
+  const {book,chapter}=reader;
+  const c=book.chapters[chapter];
+  const settings=state.settings;
+  scrollObserver?.disconnect(); cancelAnimationFrame(scrollFrame);
+  $('reader').classList.toggle('scroll-mode',settings.mode==='scroll');
+  $('reader').classList.toggle('paged-mode',settings.mode!=='scroll');
+  $('reader').style.setProperty('--page-width',`${settings.width}%`);
+  $('readerChapterTitle').textContent=`${c.title} · ${chapter+1} / ${book.chapters.length} 话`;
+  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===settings.mode)));
+  $('readingDirection').value=settings.direction; $('coverAlone').checked=settings.coverAlone; $('readerWidth').value=settings.width;
+  $('pageRange').max=c.pages.length; $('prevChapter').disabled=chapter===0; $('nextChapter').disabled=chapter===book.chapters.length-1;
+  $('endNextChapter').disabled=chapter===book.chapters.length-1; $('endNextChapter').textContent=chapter===book.chapters.length-1?'已是最后一话':'继续下一话 →';
+  $('chapterList').innerHTML=book.chapters.map((ch,i)=>`<button data-chapter="${i}" class="${i===chapter?'active':''}"><span>${esc(ch.title)}</span><small>${ch.pages.length} 页</small></button>`).join('');
+  const stage=$('pageStage'); stage.replaceChildren();
+  stage.className=`page-stage ${settings.mode==='scroll'?'scroll':`paged ${settings.mode} ${settings.direction}`}`;
+  $('chapterEnd').hidden=settings.mode!=='scroll';
+  if(settings.mode==='scroll') {
+    reader.restoring=true;
+    const restorePage=reader.page, restoreOffset=reader.offset||0;
+    const placeholders=c.pages.map((page,i)=>{
+      const figure=document.createElement('figure'); figure.className='scroll-page'; figure.dataset.page=i;
+      const img=document.createElement('img'); img.alt=`${c.title} · 第 ${i+1} 页`; img.decoding='async';
+      const caption=document.createElement('figcaption'); caption.textContent=`${i+1} / ${c.pages.length}`;
+      figure.append(img,caption); stage.append(figure);
+      return figure;
+    });
+    const loadFigure=async figure=>{
+      if(figure.dataset.loaded)return;
+      figure.dataset.loaded='true';
+      const img=figure.querySelector('img');
+      try {
+        const url=await pageURL(c.pages[+figure.dataset.page],book.sourceId);
+        if(token!==renderToken)return;
+        img.src=url;
+        await img.decode();
+        if(token!==renderToken)return;
+        figure.style.minHeight='0';
+      } catch {
+        if(token===renderToken) {delete figure.dataset.loaded;imageError(figure,()=>{figure.className='scroll-page';figure.replaceChildren(img);loadFigure(figure);});}
+      }
+    };
+    // Decode the saved page first; prior pages stay as lazy placeholders, avoiding eager SMB reads.
+    await loadFigure(placeholders[restorePage]);
+    if(token!==renderToken)return;
+    $('readerViewport').scrollTop=placeholders[restorePage].offsetTop+restoreOffset*placeholders[restorePage].offsetHeight;
+    reader.restoring=false;
+    scrollObserver=new IntersectionObserver(items=>items.forEach(item=>{if(item.isIntersecting)loadFigure(item.target);}),{root:$('readerViewport'),rootMargin:'1200px 0px'});
+    placeholders.forEach(el=>scrollObserver.observe(el));
+    // Keep the same visible page as a nearby image changes from placeholder to actual size.
+    const resizeObserver=new ResizeObserver(()=>{
+      if(token!==renderToken){resizeObserver.disconnect();return;}
+      if(reader?.restoring)return;
+      const current=placeholders[reader.page];
+      if(current && !reader.userScrolling) $('readerViewport').scrollTop=current.offsetTop+(reader.offset||0)*current.offsetHeight;
+    });
+    placeholders.forEach(el=>resizeObserver.observe(el));
+    stage._resizeObserver?.disconnect(); stage._resizeObserver=resizeObserver;
+  } else {
+    stage._resizeObserver?.disconnect();
+    const indices=settings.mode==='spread'?spreadIndices(reader.page,c.pages.length,settings.coverAlone):[reader.page];
+    reader.page=indices[0];
+    stage.classList.toggle('solo',indices.length===1);
+    for(const i of indices){
+      const img=document.createElement('img');img.alt=`${c.title} · 第 ${i+1} 页`; img.decoding='async'; stage.append(img);
+      try { const url=await pageURL(c.pages[i],book.sourceId); if(token!==renderToken)return; img.src=url; img.onerror=()=>{const box=document.createElement('div');img.replaceWith(box);imageError(box,renderReader);}; }
+      catch {if(token!==renderToken)return; const box=document.createElement('div');img.replaceWith(box);imageError(box,renderReader);}
+    }
+    $('readerViewport').scrollTop=0;
+  }
+  updateCounter(); rememberPosition();
+}
+
+function updateCounter() {
+  if(!reader)return;
+  const count=reader.book.chapters[reader.chapter].pages.length;
+  const indices=state.settings.mode==='spread'?spreadIndices(reader.page,count,state.settings.coverAlone):[reader.page];
+  $('pageCounter').textContent=`第 ${indices[0]+1}${indices.length>1?'–'+(indices[1]+1):''} / ${count} 页`;
+  $('pageRange').value=reader.page+1;
+  const atStart=indices[0]===0, atEnd=indices.at(-1)>=count-1;
+  $('leftPage').disabled=state.settings.direction==='rtl'?atEnd:atStart;
+  $('rightPage').disabled=state.settings.direction==='rtl'?atStart:atEnd;
+}
+async function turn(delta) {
+  if(!reader)return;
+  const c=reader.book.chapters[reader.chapter];
+  if(state.settings.mode==='scroll') { $('readerViewport').scrollBy({top:delta*$('readerViewport').clientHeight*.8,behavior:'smooth'}); return; }
+  const indices=state.settings.mode==='spread'?spreadIndices(reader.page,c.pages.length,state.settings.coverAlone):[reader.page];
+  const next=delta>0?indices.at(-1)+1:indices[0]-1;
+  if(next<0) return toast('已经是本话第一页。');
+  if(next>=c.pages.length) return toast(reader.chapter<reader.book.chapters.length-1?'本话已读完，点击“下一话”继续。':'已读到这本漫画的最后一页。');
+  rememberPosition(); reader.page=next; reader.offset=0; await renderReader();
+}
+async function changeChapter(delta,absolute=false) {
+  if(!reader)return;
+  const next=absolute?delta:reader.chapter+delta;
+  if(next<0 || next>=reader.book.chapters.length)return;
+  rememberPosition();reader.chapter=next;reader.page=0;reader.offset=0; reader.restoring=true;
+  $('chapterPanel').hidden=true; await renderReader();reader.restoring=false;rememberPosition();
+}
+function closeReader() {
+  rememberPosition(); clearTimeout(historyTimer);save();++renderToken;scrollObserver?.disconnect();$('pageStage')._resizeObserver?.disconnect();
+  reader=null;$('reader').hidden=true;$('appShell').inert=false;$('folderInput').inert=false;$('imageInput').inert=false;document.body.style.overflow='';
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+  renderLibrary();renderHistory();
+}
+function setControls(show) {
+  $('reader').classList.toggle('controls-hidden',!show);$('showControls').hidden=show;
+  if(!show){$('readerSettings').hidden=true;$('chapterPanel').hidden=true;}
+}
+
+$('readerViewport').addEventListener('scroll',()=>{
+  if(!reader || state.settings.mode!=='scroll' || reader.restoring)return;
+  cancelAnimationFrame(scrollFrame);
+  scrollFrame=requestAnimationFrame(()=>{
+    if(!reader)return;
+    const viewport=$('readerViewport'), figures=[...$('pageStage').children];
+    const y=viewport.scrollTop+Math.min(100,viewport.clientHeight*.15);
+    let current=figures[0];for(const f of figures){if(f.offsetTop<=y)current=f;else break;}
+    if(!current)return;
+    reader.page=+current.dataset.page;
+    reader.offset=Math.max(0,Math.min(.99,(viewport.scrollTop-current.offsetTop)/current.offsetHeight));
+    updateCounter();rememberPosition();
+  });
+},{passive:true});
+let pointerStart=null;
+$('readerViewport').addEventListener('pointerdown',e=>{
+  if(e.isPrimary && !e.target.closest('button'))pointerStart={x:e.clientX,y:e.clientY,time:Date.now(),id:e.pointerId,scroll:$('readerViewport').scrollTop};
+});
+$('readerViewport').addEventListener('pointercancel',()=>{pointerStart=null;});
+$('readerViewport').addEventListener('pointerup',e=>{
+  if(!pointerStart || !reader || e.pointerId!==pointerStart.id)return;
+  const start=pointerStart;pointerStart=null;
+  const dx=e.clientX-start.x,dy=e.clientY-start.y,dt=Date.now()-start.time;
+  if(state.settings.mode!=='scroll' && Math.abs(dx)>55 && Math.abs(dx)>Math.abs(dy)*1.5 && dt<900){turn((dx<0?1:-1)*(state.settings.direction==='rtl'?-1:1));return;}
+  if(Math.abs(dx)<10 && Math.abs(dy)<10 && dt<350 && Math.abs($('readerViewport').scrollTop-start.scroll)<5){
+    const rect=$('readerViewport').getBoundingClientRect();
+    const ratio=(e.clientX-rect.left)/rect.width;
+    if(ratio>.25 && ratio<.75)setControls($('reader').classList.contains('controls-hidden'));
+  }
+});
+$('readerViewport').addEventListener('touchstart',()=>{if(reader)reader.userScrolling=true;},{passive:true});
+$('readerViewport').addEventListener('touchend',()=>{if(reader)reader.userScrolling=false;},{passive:true});
+
+document.addEventListener('click',async event=>{
+  const target=event.target.closest('button,a'); if(!target)return;
+  if(target.hasAttribute('data-import'))return chooseDirectory();
+  if(target.dataset.view)return switchView(target.dataset.view);
+  if(target.dataset.book)return openBook(target.dataset.book);
+  if(target.dataset.reconnect)return reconnect(target.dataset.reconnect);
+  if(target.dataset.remove){
+    const id=target.dataset.remove;libraries.delete(id);rawSources.delete(id);handles.delete(id);revokeSource(id);state.sources=state.sources.filter(s=>s.id!==id);await dbDelete(id);save();renderLibrary();renderHistory();return toast('已从书架移除目录，漫画文件和阅读足迹仍然保留。');
+  }
+  if(target.dataset.resume){const id=target.dataset.resume;if(findBook(id))openBook(id);else if(sourceFor(state.history[id]?.sourceId))reconnect(state.history[id].sourceId);else{switchView('library');toast('请选择原来的漫画目录，阅读足迹会自动匹配。');}return;}
+  if(target.dataset.forget){delete state.history[target.dataset.forget];save();renderHistory();renderLibrary();return;}
+  if(target.hasAttribute('data-smb')){$('smbAddress').value=state.smb[+target.dataset.smb].address;state.lastSmb=$('smbAddress').value;save();return;}
+  if(target.hasAttribute('data-delete-smb')){const [removed]=state.smb.splice(+target.dataset.deleteSmb,1);if(state.lastSmb===removed.address)state.lastSmb=state.smb[0]?.address||'';save();renderSmbHistory();return;}
+  if(target.dataset.mode){if(!reader)return;rememberPosition();state.settings.mode=target.dataset.mode;save();await renderReader();return;}
+  if(target.hasAttribute('data-chapter'))return changeChapter(+target.dataset.chapter,true);
+});
+$('sourceList').addEventListener('change',event=>{
+  const id=event.target.dataset.group;if(!id)return;
+  const source=sourceFor(id);source.grouping=event.target.value;
+  if(rawSources.has(id)){const list=buildLibrary(rawSources.get(id),source.name,id,source.grouping);libraries.set(id,list);source.bookCount=list.length;}
+  save();renderLibrary();
+});
+for(const id of ['navConnections','mobileConnections','heroSmb'])$(id).onclick=showSmb;
+for(const id of ['helpButton','mobileHelp'])$(id).onclick=()=>$('helpDialog').showModal();
+$('fallbackButton').onclick=()=>chooseDirectory({fallback:true});
+$('pickImages').onclick=()=>{$('helpDialog').close();$('imageInput').click();};
+$('saveSmb').onclick=()=>{const address=validateSmb();if(address){recordSmb(address);toast('地址已保存在本机。连接系统共享盘后，再选择目录。');}};
+$('openSmb').onclick=event=>{const address=validateSmb();if(!address){event.preventDefault();return;}recordSmb(address);event.currentTarget.href=address;};
+$('copySmb').onclick=async()=>{const address=validateSmb();if(!address)return;try{await navigator.clipboard.writeText(address);toast('SMB 地址已复制。');}catch{$('smbAddress').select();toast('请长按或使用复制快捷键复制选中的地址。');}};
+for(const [id,fallback] of [['pickSmb',false],['pickSmbFallback',true]])$(id).onclick=()=>{const address=validateSmb();if(!address)return;recordSmb(address);$('smbDialog').close();chooseDirectory({fallback,smb:address});};
+$('search').oninput=()=>{if(activeView!=='library')switchView('library');renderLibrary();};
+$('sort').onchange=renderLibrary;
+$('closeReader').onclick=closeReader;
+$('toggleChapters').onclick=()=>{$('chapterPanel').hidden=!$('chapterPanel').hidden;$('readerSettings').hidden=true;};
+$('closeChapters').onclick=()=>{$('chapterPanel').hidden=true;};
+$('readerSettingsButton').onclick=()=>{$('readerSettings').hidden=!$('readerSettings').hidden;$('chapterPanel').hidden=true;};
+$('showControls').onclick=()=>setControls(true);
+$('leftPage').onclick=()=>turn(state.settings.direction==='rtl'?1:-1);
+$('rightPage').onclick=()=>turn(state.settings.direction==='rtl'?-1:1);
+$('prevChapter').onclick=()=>changeChapter(-1);
+$('nextChapter').onclick=() =>changeChapter(1);
+$('endNextChapter').onclick=()=>changeChapter(1);
+$('pageRange').onchange=async event=>{if(!reader)return;rememberPosition();reader.page=+event.target.value-1;reader.offset=0;await renderReader();};
+$('readingDirection').onchange=async event=>{state.settings.direction=event.target.value;save();await renderReader();};
+$('coverAlone').onchange=async event=>{state.settings.coverAlone=event.target.checked;save();await renderReader();};
+$('readerWidth').oninput=event=>{state.settings.width=+event.target.value;$('reader').style.setProperty('--page-width',`${state.settings.width}%`);save();};
+$('fullscreenButton').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if($('reader').requestFullscreen)await $('reader').requestFullscreen();else toast('当前浏览器不支持全屏；点按中央可隐藏工具栏。');}catch{toast('全屏暂不可用，点按阅读区中央可隐藏工具栏。');}};
+document.addEventListener('keydown',event=>{
+  if(!reader || event.target.matches('input,select,textarea,button') && event.key!=='Escape')return;
+  if(event.key==='Escape'){if(!$('chapterPanel').hidden)$('chapterPanel').hidden=true;else if(!$('readerSettings').hidden)$('readerSettings').hidden=true;else closeReader();}
+  else if(event.key==='ArrowLeft'){event.preventDefault();turn(state.settings.direction==='rtl'?1:-1);}
+  else if(event.key==='ArrowRight'){event.preventDefault();turn(state.settings.direction==='rtl'?-1:1);}
+  else if(event.code==='Space'){event.preventDefault();turn(1);}
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){rememberPosition();save();}});
+window.addEventListener('pagehide',()=>{rememberPosition();save();});
+
+// Self-contained illustrated examples; no copyrighted manga or network requests.
+function demoPage(title,chapter,index,palette){
+  const [paper,ink,light]=palette;
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="760" height="1080" viewBox="0 0 760 1080"><rect width="760" height="1080" fill="${paper}"/><text x="56" y="65" font-size="16" fill="${ink}" font-family="sans-serif" letter-spacing="4">MANXIA · ORIGINAL READING SAMPLE</text><path d="M55 90h650" stroke="${ink}" opacity=".4"/><text x="56" y="155" font-size="44" fill="${ink}" font-family="serif">${title}</text><text x="58" y="193" font-size="16" fill="${ink}" font-family="sans-serif">第 ${chapter} 话 / 第 ${index+1} 页</text><rect x="55" y="235" width="650" height="330" fill="${light}"/><circle cx="${470+index*13}" cy="345" r="56" fill="${paper}"/><path d="M55 530 220 350 380 520 550 400 705 520v45H55Z" fill="${ink}" opacity=".5"/><path d="M55 565 320 420 550 565" fill="${ink}" opacity=".8"/><rect x="55" y="590" width="310" height="290" fill="none" stroke="${ink}" stroke-width="2"/><rect x="390" y="590" width="315" height="290" fill="${light}"/><path d="M210 880V680m-50 70 50-80 55 85m-86-48 32-59 29 57" fill="none" stroke="${ink}" stroke-width="4"/><circle cx="540" cy="730" r="78" fill="none" stroke="${ink}" stroke-width="2"/><text x="540" y="730" text-anchor="middle" font-size="22" fill="${ink}" font-family="serif">慢慢看。</text><text x="540" y="762" text-anchor="middle" font-size="18" fill="${ink}" font-family="serif">故事还很长。</text><text x="57" y="946" font-size="18" fill="${ink}" font-family="sans-serif">这是阅读器演示页，不是真实漫画内容。</text><text x="57" y="980" font-size="16" fill="${ink}" font-family="sans-serif">试试翻页、切换模式，或跳到下一话。</text><text x="700" y="1040" text-anchor="end" font-size="16" fill="${ink}" font-family="serif">— ${String(index+1).padStart(2,'0')} —</text></svg>`;
+  return new Blob([svg],{type:'image/svg+xml'});
+}
+function loadDemo(notify=true){
+  const source={id:'demo-library',name:'漫匣示例书库',demo:true,kind:'demo',grouping:'multiple',pageCount:28,bookCount:2,addedAt:Date.now()};
+  if(!sourceFor(source.id))state.sources.push(source);
+  const entries=[];
+  for(const [title,palette] of [['山间来信',['#eeeade','#3e5f4c','#b9c5ac']],['海边散步',['#e9eced','#455e72','#afc2ca']]]){
+    for(const chapter of ['1','2'])for(let i=0;i<7;i++)entries.push({path:`${title}/${chapter}/${i+1}.png`,getFile:async()=>demoPage(title,chapter,i,palette)});
+  }
+  rawSources.set(source.id,entries);libraries.set(source.id,buildLibrary(entries,source.name,source.id,'multiple'));save();renderLibrary();
+  if(notify)toast('已添加原创示例页，可以试试双页、卷轴和下一话。');
+}
+$('demoButton').onclick=()=>loadDemo();
+
+async function init(){
+  // Default to a touch-friendly single page on narrow screens on first visit.
+  if(!hasSavedState && window.matchMedia('(max-width:600px)').matches)state.settings.mode='single';
+  if(state.sources.some(s=>s.demo))loadDemo(false);
+  renderLibrary();renderHistory();
+  try{for(const record of await dbGetAll())if(sourceFor(record.id))handles.set(record.id,record.handle);}catch{/* Safari and private mode can keep metadata without handles. */}
+  renderSourceRows();
+  if(!storageAvailable)toast('此浏览器限制了本地存储，阅读记录可能无法保留。',7000);
+}
+init().catch(()=>toast('本地记录读取失败。可以重新添加漫画目录继续使用。'));

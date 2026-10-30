@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildLibrary, isImage, normalizeSmb, progressFor, spreadIndices } from '../dist/core.js';
+const files = paths => paths.map(path => ({path,getFile:async()=>new Blob()}));
+test('用户给定的两部漫画保持独立，章节与页码按数字排序', () => {
+  const library=buildLibrary(files(['网球王子/10/10.jpg','网球王子/2/10.jpg','网球王子/2/2.jpg','网球王子/1/1.jpg','网球王子新/102/1.jpg','网球王子新/101/1.jpg']), '漫画库','root');
+  assert.equal(library.length,2);
+  const book=library.find(b=>b.title==='网球王子');
+  assert.deepEqual(book.chapters.map(c=>c.path),['1','2','10']);
+  assert.deepEqual(book.chapters[1].pages.map(p=>p.name),['2.jpg','10.jpg']);
+  assert.deepEqual(library.find(b=>b.title==='网球王子新').chapters.map(c=>c.path),['101','102']);
+});
+test('直接选择单本漫画目录与任意深度子目录',()=>{
+  let [book]=buildLibrary(files(['2/1.jpg','1/2.jpg','1/1.jpg']), '网球王子','root');
+  assert.equal(book.title,'网球王子');assert.equal(book.chapters.length,2);assert.equal(book.pageCount,3);
+  [book]=buildLibrary(files(['作品/第一卷/1/1.jpg','作品/第一卷/2/1.jpg']), '书库','root');
+  assert.deepEqual(book.chapters.map(c=>c.path),['第一卷/1','第一卷/2']);
+});
+test('隐藏文件与非图片过滤，根目录图片可按单本读取',()=>{
+  const [book]=buildLibrary(files(['2.jpg','10.jpg','1.JPG','.secret/a.jpg','__notes.txt','Thumbs.db']), '选集','root');
+  assert.deepEqual(book.chapters[0].pages.map(p=>p.name),['1.JPG','2.jpg','10.jpg']);
+  assert.equal(isImage('a.svg'),false);assert.equal(isImage('a.AVIF'),true);
+});
+test('可手动纠正目录识别，强制多本时根目录图片不会丢失',()=>{
+  const books=buildLibrary(files(['第一话/1.jpg','第二话/1.jpg']), '漫画','r','single');
+  assert.equal(books.length,1);assert.equal(books[0].chapters.length,2);
+  const multiple=buildLibrary(files(['1.jpg','第二本/1/1.jpg']), '书库','r','multiple');
+  assert.equal(multiple.length,2);assert.equal(multiple.find(b=>b.title==='书库').chapters[0].pages[0].name,'1.jpg');
+});
+test('双页封面独立、奇偶页与最终单页不会越界',()=>{
+  assert.deepEqual(spreadIndices(0,6,true),[0]);assert.deepEqual(spreadIndices(2,6,true),[1,2]);
+  assert.deepEqual(spreadIndices(5,6,true),[5]);assert.deepEqual(spreadIndices(4,5,false),[4]);
+  assert.deepEqual(spreadIndices(-1,2,false),[0,1]);assert.deepEqual(spreadIndices(0,0),[]);
+});
+test('SMB 正规化保留分享目录并拒绝凭据与其他协议',()=>{
+  assert.equal(normalizeSmb('192.168.1.10/Comics/'),'smb://192.168.1.10/Comics');
+  assert.equal(normalizeSmb('\\\\nas\\Comics'),'smb://nas/Comics');
+  for(const bad of ['smb://user:pass@nas/Comics','https://nas/Comics','smb://nas','smb://nas/Comics?secret=x','javascript:alert(1)'])assert.throws(()=>normalizeSmb(bad));
+});
+test('阅读进度跨章节累计',()=>{
+  const [book]=buildLibrary(files(['1/1.jpg','1/2.jpg','2/1.jpg','2/2.jpg']), '漫画','r');
+  assert.equal(progressFor(book,1,0),75);assert.equal(progressFor(book,1,1),100);
+});
