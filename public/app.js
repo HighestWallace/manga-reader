@@ -267,7 +267,7 @@ async function reconnect(id) {
     sourceStatus.set(id,'loading');renderSourceRows();
     const {entries, skipped} = await scanHandle(handle);
     if (await registerSource(entries, handle.name, handle, id, sourceFor(id)?.smb || '')) toast(`书库已连接${skipped ? `，${skipped} 个目录不可读` : ''}，可以接着上次阅读。`);
-  } catch { sourceStatus.set(id,'unavailable');toast('书库不可用。请确认共享盘已挂载，或用“添加文件夹”重新选择目录。', 7000); }
+  } catch(error) { console.warn('书库重连失败',error.name,error.message);sourceStatus.set(id,'unavailable');toast('书库不可用。请确认共享盘已挂载，或用“添加文件夹”重新选择目录。', 7000); }
   finally { if(!libraries.has(id) && sourceStatus.get(id)==='loading')sourceStatus.set(id,'unavailable');busy = false;renderSourceRows(); }
 }
 function sourceConnectionLabel(source) {
@@ -634,9 +634,11 @@ async function init(){
       onStatus: (id,status) => {sourceStatus.set(id,status);renderSourceRows();},
       load: async (source,handle) => {
         if(!sourceFor(source.id))return false;
-        const {entries,skipped} = await scanHandle(handle);
-        if(!sourceFor(source.id) || !entries.length || skipped)return false;
-        return registerSource(entries,handle.name,handle,source.id,source.smb || '');
+        try {
+          const {entries,skipped} = await scanHandle(handle);
+          if(!sourceFor(source.id) || !entries.length || skipped)return false;
+          return await registerSource(entries,handle.name,handle,source.id,source.smb || '');
+        } catch(error) {console.warn('目录自动恢复失败',error.name,error.message);throw error;}
       }
     });
     if(result.restored.length)toast(`已自动恢复 ${result.restored.length} 个书库，可以继续阅读。`);
