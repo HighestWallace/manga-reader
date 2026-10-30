@@ -1,5 +1,6 @@
 import { buildLibrary, escapeHTML as esc, isImage, naturalSort, normalizeSmb, progressFor, spreadIndices } from './core.js';
 import { restoreAuthorizedSources } from './permissions.js';
+import { createSyncClient, progressFingerprint, syncKey } from './sync-client.js';
 
 const $ = id => document.getElementById(id);
 const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -32,6 +33,10 @@ let scrollFrame = 0;
 let toastTimer;
 let historyTimer;
 let thumbnailObserver;
+let syncSourceId = null;
+const deferredCloud = new Map();
+const autoBinding = new Set();
+const cloudSync = createSyncClient({state,save,onRemote:receiveCloudProgress,onStatus:renderSyncStatus,onLibraries:()=>{renderSyncLibraries();autoBindSmbSources();}});
 
 function save() {
   try { localStorage.setItem(STORAGE, JSON.stringify(state)); }
@@ -78,6 +83,67 @@ function findBook(id) { return books().find(b => b.id === id); }
 function sourceFor(id) { return state.sources.find(s => s.id === id); }
 function dateLabel(time) { return new Date(time).toLocaleString('zh-CN', { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' }); }
 function displayAddress(address) { try { return decodeURI(address); } catch { return address; } }
+function renderSyncStatus(phase) {
+  const bound=state.sources.some(s=>s.syncLibraryId);
+  const labels={connecting:'同步中',synced:bound?'已同步':'已连接',pending:'待同步',offline:'离线',login:'需登录'};
+  $('syncStatus').textContent=labels[phase]||'同步';
+  $('syncMessage').textContent=phase==='offline'?'当前离线，阅读记录先保存在本机，恢复连接后重试。':phase==='login'?'请登录同一个 ChatGPT 账号以同步。':bound?'同一个账号、同一个书库，共用章节与页码记录。':'同步服务已连接。绑定本机文件夹后，才会共享阅读记录。';
+  $('syncSignIn').hidden=phase!=='login';
+  if(phase==='synced')autoBindSmbSources();
+}
+function renderSyncLibraries() {
+  if(!$('syncTarget'))return;
+  const previous=$('syncTarget').value;
+  $('syncTarget').innerHTML='<option value="">按 SMB 地址自动匹配 / 新建</option>'+cloudSync.libraries.map(l=>`<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('');
+  if([...$('syncTarget').options].some(o=>o.value===previous))$('syncTarget').value=previous;
+}
+function receiveCloudProgress(remote) {
+  for(const source of state.sources.filter(s=>s.syncLibraryId===remote.libraryId)){
+    const id=`${source.id}::${remote.bookKey}`, pending=state.sync?.pending?.[syncKey(remote.libraryId,remote.bookKey)];
+    if(pending && !pending.seed && pending.eventId!==remote.eventId && pending.readAt>=remote.readAt)continue;
+    if(reader?.book.id===id){deferredCloud.set(id,remote);continue;}
+    state.history[id]={...remote.record,sourceId:source.id,bookKey:remote.bookKey,title:findBook(id)?.title||remote.record.title,time:remote.readAt};
+  }
+  save();if(!reader){renderLibrary();renderHistory();}
+}
+function restoreCloudHistory(source) {
+  if(!source.syncLibraryId)return;
+  const entries=Object.values(state.history).filter(h=>h.sourceId===source.id);
+  const keys=new Set([...(libraries.get(source.id)||[]).map(b=>b.key),...entries.map(h=>h.bookKey)]);
+  for(const key of keys){const remote=cloudSync.remote(source.syncLibraryId,key);if(remote)receiveCloudProgress(remote);}
+}
+async function applySyncBinding(source,library,address) {
+  source.syncLibraryId=library.id;source.syncOptOut=false;source.smb=address;source.grouping=library.grouping;
+  if(rawSources.has(source.id))libraries.set(source.id,buildLibrary(rawSources.get(source.id),source.name,source.id,source.grouping));
+  restoreCloudHistory(source);
+  for(const history of Object.values(state.history).filter(h=>h.sourceId===source.id)){
+    if(!cloudSync.remote(library.id,history.bookKey))cloudSync.mark(library.id,history.bookKey,history,true);
+  }
+  save();renderLibrary();renderHistory();renderSyncStatus(cloudSync.phase);
+}
+async function autoBindSmbSources() {
+  if(['offline','login','connecting'].includes(cloudSync.phase))return;
+  for(const source of state.sources.filter(s=>s.smb&&!s.syncLibraryId&&!s.syncOptOut&&!s.demo)){
+    if(autoBinding.has(source.id))continue;autoBinding.add(source.id);
+    try{const library=await cloudSync.bind(source,source.smb);await applySyncBinding(source,library,source.smb);}
+    catch{/* Manual binding exposes validation and login errors without interrupting reading. */}
+    finally{autoBinding.delete(source.id);}
+  }
+}
+function showSyncDialog(sourceId=null) {
+  const sources=state.sources.filter(s=>!s.demo);
+  syncSourceId=sourceId||sources[0]?.id||null;
+  $('syncSource').innerHTML=sources.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+  if(syncSourceId)$('syncSource').value=syncSourceId;
+  renderSyncLibraries();updateSyncSourceForm();$('syncDialog').showModal();cloudSync.sync();
+}
+function updateSyncSourceForm() {
+  const source=sourceFor(syncSourceId);
+  $('syncAddress').value=source?.smb||'';$('syncError').textContent='';
+  $('bindSync').disabled=!source;$('unbindSync').hidden=!source?.syncLibraryId;
+  $('syncTarget').value=source?.syncLibraryId||'';
+  $('syncBoundInfo').textContent=source?.syncLibraryId?'此设备已绑定到云端书库。其他设备选择同一书库即可接续阅读。':source?'填写这个文件夹对应的完整 SMB 地址；另一台设备选择相同层级的文件夹。':'请先添加本机漫画文件夹，再绑定同步。';
+}
 function revokeSource(id) {
   for (const [key, url] of urls) if (key.startsWith(`${id}:`)) { URL.revokeObjectURL(url); urls.delete(key); }
 }
@@ -135,6 +201,10 @@ async function registerSource(entries, name, handle = null, existingId = null, s
   if (!existing) state.sources.push(source);
   rawSources.set(source.id, entries);
   const grouped = buildLibrary(entries, name, source.id, source.grouping);
+  for(const [id,history] of Object.entries(state.history))if(history.sourceId===source.id && history.bookKey){
+    const bookKey=history.bookKey.normalize('NFC'),canonical=`${source.id}::${bookKey}`;
+    if(canonical!==id){if(!state.history[canonical]||history.time>state.history[canonical].time)state.history[canonical]={...history,bookKey};delete state.history[id];}
+  }
   source.bookCount = grouped.length;
   libraries.set(source.id, grouped);
   if (handle) {
@@ -143,6 +213,8 @@ async function registerSource(entries, name, handle = null, existingId = null, s
   }
   if (source.smb) { recordSmb(source.smb, true); }
   save(); renderLibrary(); renderHistory();
+  restoreCloudHistory(source);
+  if(source.smb && !source.syncLibraryId)autoBindSmbSources();
   return true;
 }
 
@@ -204,7 +276,7 @@ function sourceConnectionLabel(source) {
   return labels[sourceStatus.get(source.id)] || '等待自动恢复';
 }
 function renderSourceRows() {
-  $('sourceList').innerHTML = state.sources.map(s => `<div class="source-row">${icon(s.smb?'server':'folder')}<div class="source-label"><strong>${esc(s.name)}</strong><small>${s.demo?'示例书库 · 不含真实漫画':`${s.smb?'SMB 目录':'本地目录'} · ${s.pageCount || 0} 张图片 · ${sourceConnectionLabel(s)}`}</small></div>${s.demo?'':`<select data-group="${esc(s.id)}" aria-label="${esc(s.name)} 的目录识别" ${busy?'disabled':''}><option value="auto" ${s.grouping==='auto'?'selected':''}>自动识别</option><option value="single" ${s.grouping==='single'?'selected':''}>作为单本</option><option value="multiple" ${s.grouping==='multiple'?'selected':''}>作为多本</option></select><button class="button outline" data-reconnect="${esc(s.id)}" ${busy?'disabled':''}>${sourceStatus.get(s.id)==='loading'?'恢复中…':libraries.has(s.id)?'刷新目录':handles.has(s.id)?'确认访问':'重新选择'}</button>`}<button class="icon-button" data-remove="${esc(s.id)}" ${busy?'disabled':''} aria-label="从书架移除 ${esc(s.name)}">${icon('close')}</button></div>`).join('');
+  $('sourceList').innerHTML = state.sources.map(s => `<div class="source-row">${icon(s.smb?'server':'folder')}<div class="source-label"><strong>${esc(s.name)}</strong><small>${s.demo?'示例书库 · 不含真实漫画':`${s.smb?'SMB 目录':'本地目录'} · ${s.pageCount || 0} 张图片 · ${sourceConnectionLabel(s)}${s.syncLibraryId?' · 已绑定同步':''}`}</small></div>${s.demo?'':`<select data-group="${esc(s.id)}" aria-label="${esc(s.name)} 的目录识别" ${busy||s.syncLibraryId?'disabled':''} title="同步书库在各设备使用同一识别方式；需调整时先解除本机绑定"><option value="auto" ${s.grouping==='auto'?'selected':''}>自动识别</option><option value="single" ${s.grouping==='single'?'selected':''}>作为单本</option><option value="multiple" ${s.grouping==='multiple'?'selected':''}>作为多本</option></select><button class="button outline" data-reconnect="${esc(s.id)}" ${busy?'disabled':''}>${sourceStatus.get(s.id)==='loading'?'恢复中…':libraries.has(s.id)?'刷新目录':handles.has(s.id)?'确认访问':'重新选择'}</button><button class="button outline" data-sync-source="${esc(s.id)}">${s.syncLibraryId?'同步设置':'绑定同步'}</button>`}<button class="icon-button" data-remove="${esc(s.id)}" ${busy?'disabled':''} aria-label="从书架移除 ${esc(s.name)}">${icon('close')}</button></div>`).join('');
 }
 
 function renderLibrary() {
@@ -274,7 +346,11 @@ function rememberPosition() {
   const {book,chapter,page}=reader;
   const c=book.chapters[chapter];
   const existing=state.history[book.id];
-  state.history[book.id]={sourceId:book.sourceId,title:book.title,bookKey:book.key,chapterPath:c.path,chapterTitle:c.title,chapterIndex:chapter,page,pageName:c.pages[page].name,totalPages:c.pages.length,percent:progressFor(book,chapter,page),time:Date.now(),offset:state.settings.mode==='scroll' ? (reader.offset||0) : 0};
+  const record={sourceId:book.sourceId,title:book.title,bookKey:book.key,chapterPath:c.path,chapterTitle:c.title,chapterIndex:chapter,page,pageName:c.pages[page].name,totalPages:c.pages.length,percent:progressFor(book,chapter,page),time:Date.now(),offset:state.settings.mode==='scroll' ? (reader.offset||0) : 0};
+  state.history[book.id]=record;
+  const libraryId=sourceFor(book.sourceId)?.syncLibraryId;
+  // Closing an idle, stale tab must not overwrite another device's newer page.
+  if(libraryId && (!existing || progressFingerprint(existing)!==progressFingerprint(record)))cloudSync.mark(libraryId,book.key,record);
   // Save immediately on navigation; throttle continuous scroll writes.
   if(existing?.page===page && state.settings.mode==='scroll') {clearTimeout(historyTimer);historyTimer=setTimeout(save,250);} else save();
 }
@@ -284,9 +360,9 @@ async function openBook(id, chapterOverride = null) {
   if(!book) return toast('请先重新连接这本漫画的目录。');
   if(reader) rememberPosition();
   const history=state.history[id];
-  let chapter=chapterOverride ?? (history ? book.chapters.findIndex(c=>c.path===history.chapterPath) : 0);
+  let chapter=chapterOverride ?? (history ? book.chapters.findIndex(c=>c.path.normalize('NFC')===history.chapterPath.normalize('NFC')) : 0);
   chapter=Math.max(0,Math.min(chapter,book.chapters.length-1));
-  const page=chapterOverride===null && history && book.chapters[chapter].path===history.chapterPath ? Math.max(0,book.chapters[chapter].pages.findIndex(p=>p.name===history.pageName)) : 0;
+  const page=chapterOverride===null && history && book.chapters[chapter].path.normalize('NFC')===history.chapterPath.normalize('NFC') ? Math.max(0,book.chapters[chapter].pages.findIndex(p=>p.name.normalize('NFC')===history.pageName.normalize('NFC'))) : 0;
   reader={book,chapter,page,offset:chapterOverride===null?(history?.offset||0):0,restoring:false};
   $('reader').hidden=false; $('appShell').inert=true; $('folderInput').inert=true; $('imageInput').inert=true; document.body.style.overflow='hidden';
   $('readerBookTitle').textContent=book.title;
@@ -408,6 +484,8 @@ async function changeChapter(delta,absolute=false) {
 function closeReader() {
   rememberPosition(); clearTimeout(historyTimer);save();++renderToken;scrollObserver?.disconnect();$('pageStage')._resizeObserver?.disconnect();
   reader=null;$('reader').hidden=true;$('appShell').inert=false;$('folderInput').inert=false;$('imageInput').inert=false;document.body.style.overflow='';
+  for(const remote of deferredCloud.values())receiveCloudProgress(remote);
+  deferredCloud.clear();cloudSync.sync();
   if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
   renderLibrary();renderHistory();
 }
@@ -455,6 +533,7 @@ document.addEventListener('click',async event=>{
   if(target.dataset.view)return switchView(target.dataset.view);
   if(target.dataset.book)return openBook(target.dataset.book);
   if(target.dataset.reconnect)return reconnect(target.dataset.reconnect);
+  if(target.dataset.syncSource)return showSyncDialog(target.dataset.syncSource);
   if(target.dataset.remove){
     const id=target.dataset.remove;libraries.delete(id);rawSources.delete(id);handles.delete(id);revokeSource(id);state.sources=state.sources.filter(s=>s.id!==id);await dbDelete(id);save();renderLibrary();renderHistory();return toast('已从书架移除目录，漫画文件和阅读足迹仍然保留。');
   }
@@ -503,7 +582,7 @@ document.addEventListener('keydown',event=>{
   else if(event.key==='ArrowRight'){event.preventDefault();turn(state.settings.direction==='rtl'?-1:1);}
   else if(event.code==='Space'){event.preventDefault();turn(1);}
 });
-document.addEventListener('visibilitychange',()=>{if(document.hidden){rememberPosition();save();}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){rememberPosition();save();}else cloudSync.sync();});
 window.addEventListener('pagehide',()=>{rememberPosition();save();});
 
 // Self-contained illustrated examples; no copyrighted manga or network requests.
@@ -523,6 +602,24 @@ function loadDemo(notify=true){
   if(notify)toast('已添加原创示例页，可以试试双页、卷轴和下一话。');
 }
 $('demoButton').onclick=()=>loadDemo();
+$('syncButton').onclick=()=>showSyncDialog();
+$('syncNow').onclick=()=>cloudSync.sync();
+$('syncSource').onchange=event=>{syncSourceId=event.target.value;updateSyncSourceForm();};
+$('bindSync').onclick=async()=>{
+  const source=sourceFor(syncSourceId);if(!source)return;
+  $('syncError').textContent='';$('bindSync').disabled=true;
+  try{
+    const address=normalizeSmb($('syncAddress').value),target=$('syncTarget').value||null;
+    const library=await cloudSync.bind(source,address,target);await applySyncBinding(source,library,address);
+    updateSyncSourceForm();await cloudSync.sync();toast('已绑定同步书库；其他设备使用同一账号和对应的 SMB 地址即可接续。',6500);
+  }catch(error){$('syncError').textContent=error.message;}
+  finally{$('bindSync').disabled=false;}
+};
+$('unbindSync').onclick=()=>{
+  const source=sourceFor(syncSourceId);if(!source)return;
+  delete source.syncLibraryId;source.syncOptOut=true;save();updateSyncSourceForm();renderLibrary();renderSyncStatus(cloudSync.phase);
+  toast('已解除这台设备的绑定，云端记录仍然保留。');
+};
 
 async function init(){
   // Default to a touch-friendly single page on narrow screens on first visit.
@@ -545,5 +642,6 @@ async function init(){
     if(result.restored.length)toast(`已自动恢复 ${result.restored.length} 个书库，可以继续阅读。`);
   } finally {busy=false;renderLibrary();renderHistory();}
   if(!storageAvailable)toast('此浏览器限制了本地存储，阅读记录可能无法保留。',7000);
+  cloudSync.start();
 }
 init().catch(()=>toast('本地记录读取失败。可以重新添加漫画目录继续使用。'));

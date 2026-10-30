@@ -6,7 +6,8 @@ export const chapterLike = name => /^(?:(?:第\s*)?\d+|(?:ch(?:apter)?|vol(?:ume
 
 // Entries only contain relative paths and lazy file getters, never file contents.
 export function buildLibrary(entries, rootName, sourceId, grouping = 'auto') {
-  const images = entries.filter(e => isImage(e.path)).map(e => ({ ...e, path: e.path.replaceAll('\\', '/') }));
+  rootName=rootName.normalize('NFC');
+  const images = entries.filter(e => isImage(e.path)).map(e => ({ ...e, path: e.path.replaceAll('\\', '/').normalize('NFC') }));
   const tops = [...new Set(images.map(e => e.path.split('/')[0]))];
   const rootHasPages = images.some(e => !e.path.includes('/'));
   const singleBook = grouping === 'single' || (grouping === 'auto' && (rootHasPages || tops.every(chapterLike)));

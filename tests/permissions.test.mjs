@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { restoreAuthorizedSources } from '../dist/permissions.js';
+import { restoreAuthorizedSources } from '../public/permissions.js';
 
 test('重开网页时自动载入仍获授权的本地与 SMB 目录，不弹出新授权', async () => {
   const sources = [{id:'local'}, {id:'smb',smb:'smb://nas/Comics'}, {id:'demo',demo:true}];

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildLibrary, isImage, normalizeSmb, progressFor, spreadIndices } from '../dist/core.js';
+import { buildLibrary, isImage, normalizeSmb, progressFor, spreadIndices } from '../public/core.js';
 const files = paths => paths.map(path => ({path,getFile:async()=>new Blob()}));
 test('用户给定的两部漫画保持独立，章节与页码按数字排序', () => {
   const library=buildLibrary(files(['网球王子/10/10.jpg','网球王子/2/10.jpg','网球王子/2/2.jpg','网球王子/1/1.jpg','网球王子新/102/1.jpg','网球王子新/101/1.jpg']), '漫画库','root');
