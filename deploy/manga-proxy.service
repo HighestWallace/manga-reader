@@ -1,0 +1,28 @@
+[Unit]
+Description=Manxia HTTPS proxy and automatic certificate renewal
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=manga-proxy
+Group=manga-proxy
+Environment=XDG_CONFIG_HOME=/var/lib/manga-proxy/config
+Environment=GOMEMLIMIT=128MiB
+ExecStart=/opt/manga-proxy/caddy run --environ --config /etc/manga-reader/Caddyfile
+ExecReload=/opt/manga-proxy/caddy reload --config /etc/manga-reader/Caddyfile --force
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=3
+UMask=0077
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/manga-proxy
+MemoryMax=192M
+
+[Install]
+WantedBy=multi-user.target

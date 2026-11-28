@@ -40,6 +40,7 @@ yarn-error.log*
 # Checkout-local tool state
 /.wrangler/
 /.sites-runtime/
+/.selfhost-data/
 
 # Workspace scaffolding and publication archives
 /.agents/

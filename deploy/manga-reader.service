@@ -1,0 +1,23 @@
+[Unit]
+Description=Manxia local manga reader and progress sync
+After=network.target
+
+[Service]
+Type=simple
+User=manga-reader
+Group=manga-reader
+WorkingDirectory=/srv/manga-reader/current
+EnvironmentFile=/etc/manga-reader.env
+ExecStart=/opt/manga-node/current/bin/node server/index.mjs
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/manga-reader
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

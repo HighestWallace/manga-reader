@@ -94,6 +94,10 @@ npm run dev -- --port 5173 --hostname 127.0.0.1
 
 ## 部署
 
+独立 Linux 服务器可使用 Node.js 24、SQLite 与自动续期的 HTTPS 服务；无需安装前端框架依赖。运行方式、私有访问密钥和数据位置见 [独立服务器部署](deploy/SELF_HOST.md)。此入口使用访问密钥同步，Sites 入口继续使用 ChatGPT 身份，两者的数据分别保存。
+
+自托管另有 3 项测试，验证私有登录、数据库重开后保留进度，以及两个真实 HTTP 客户端共享书库和页码；当前完整测试共 22 项。
+
 `.openai/hosting.json` 保留同一个 Sites 项目，并声明 D1 的 `DB` 绑定。Sites 编译 Worker 并在部署前应用 `drizzle/` 中的迁移。`dist/` 是生成文件，已从源代码跟踪中排除；需要经过项目构建发布。请勿把个人漫画、密码、本机数据库或运行时凭据提交到仓库。
 
 参考：[目录选择 API](https://developer.mozilla.org/en-US/docs/Web/API/Window/showDirectoryPicker)、[目录输入控件](https://developer.mozilla.org/en-US/docs/Web/API/HTMLInputElement/webkitdirectory)、[Safari 18.4 的目录支持](https://webkit.org/blog/16574/webkit-features-in-safari-18-4/)。
