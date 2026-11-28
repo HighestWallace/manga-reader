@@ -1,0 +1,24 @@
+[Unit]
+Description=Manxia HTTP and TLS ingress on the existing open port
+After=network.target manga-proxy.service
+Wants=manga-proxy.service
+
+[Service]
+Type=simple
+User=manga-proxy
+Group=manga-proxy
+WorkingDirectory=/srv/manga-reader/current
+ExecStart=/opt/manga-node/current/bin/node server/ingress.mjs
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+MemoryMax=96M
+
+[Install]
+WantedBy=multi-user.target

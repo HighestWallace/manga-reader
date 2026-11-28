@@ -1,5 +1,6 @@
 {
 	admin 127.0.0.1:2019
+	http_port 8080
 	auto_https disable_redirects
 	default_sni 47.117.7.228
 	storage file_system /var/lib/manga-proxy
@@ -9,6 +10,7 @@
 }
 
 https://47.117.7.228:8443 {
+	bind 127.0.0.1
 	tls {
 		issuer acme {
 			dir https://acme-v02.api.letsencrypt.org/directory
@@ -25,6 +27,7 @@ https://47.117.7.228:8443 {
 	}
 }
 
-http://47.117.7.228 {
-	redir https://47.117.7.228:8443{uri} 308
+http://47.117.7.228:8080 {
+	bind 127.0.0.1
+	redir https://47.117.7.228:80{uri} 308
 }
