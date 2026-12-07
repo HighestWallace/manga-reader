@@ -33,7 +33,17 @@ let scrollFrame = 0;
 let toastTimer;
 let historyTimer;
 let thumbnailObserver;
+let coverToken = 0;
+let waitingForPicker = false;
+let pickerCheckTimer;
+let pickerStallTimer;
 let syncSourceId = null;
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+function clearPickerWatch() {
+  waitingForPicker = false;
+  clearTimeout(pickerCheckTimer);
+  clearTimeout(pickerStallTimer);
+}
 const deferredCloud = new Map();
 const autoBinding = new Set();
 const cloudSync = createSyncClient({state,save,onRemote:receiveCloudProgress,onStatus:renderSyncStatus,onLibraries:()=>{renderSyncLibraries();autoBindSmbSources();}});
@@ -238,9 +248,12 @@ async function chooseDirectory({ fallback = false, sourceId = null, smb = '' } =
   if (busy) return toast('正在整理目录，请稍候。');
   pendingSmb = smb;
   if (fallback || !('showDirectoryPicker' in window)) {
-    $('folderInput').dataset.sourceId = sourceId || '';
-    $('folderInput').value = '';
-    $('folderInput').click();
+    const input = $('folderInput');
+    input.dataset.sourceId = sourceId || '';
+    input.value = '';
+    clearPickerWatch();
+    waitingForPicker = true;
+    input.click();
     return;
   }
   try {
@@ -253,15 +266,55 @@ async function chooseDirectory({ fallback = false, sourceId = null, smb = '' } =
   } finally { busy = false; pendingSmb = ''; renderSourceRows(); }
 }
 
+function watchPickerReturn() {
+  if (!waitingForPicker) return;
+  clearTimeout(pickerCheckTimer);
+  clearTimeout(pickerStallTimer);
+  pickerCheckTimer = setTimeout(() => {
+    if (!waitingForPicker) return;
+    toast('若已选择目录，系统正在读取文件（SMB 大目录可能需要等待数十秒）…', 15000);
+    pickerStallTimer = setTimeout(() => {
+      if (!waitingForPicker) return;
+      clearPickerWatch();
+      toast('iPad 长时间未收到目录文件。SMB 包含数千张图时系统可能中断，建议改用 Safari 或逐本选择单个漫画文件夹。', 12000);
+    }, 15000);
+  }, 600);
+}
+window.addEventListener('focus', watchPickerReturn);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) watchPickerReturn(); });
+$('folderInput').addEventListener('cancel', () => { clearPickerWatch(); pendingSmb = ''; });
+
 $('folderInput').addEventListener('change', async event => {
-  const files = [...event.target.files];
-  if (!files.length) return;
+  clearPickerWatch();
+  const fileList = event.target.files;
+  if (!fileList || !fileList.length) {
+    pendingSmb = '';
+    toast('未收到目录文件。iPad 选择大型 SMB 目录时可能被系统中断，建议逐本选择单个漫画文件夹或改用 Safari。', 9000);
+    return;
+  }
   busy = true;
+  toast(`已收到 ${fileList.length} 个文件，正在整理书架…`, 30000);
+  await nextFrame();
   try {
-    const root = files[0].webkitRelativePath.split('/')[0] || '本地漫画';
-    const entries = files.filter(f => isImage(f.name)).map(file => ({ path: file.webkitRelativePath.split('/').slice(1).join('/') || file.name, getFile: async () => file }));
-    if (await registerSource(entries, root, null, event.target.dataset.sourceId || null, pendingSmb)) toast(`已在本机打开 ${entries.length} 张图片，无需上传。`);
-  } catch { toast('目录读取失败，请重新选择。'); }
+    const files = Array.from(fileList);
+    const firstRel = files[0].webkitRelativePath || '';
+    const root = firstRel.split('/')[0] || '本地漫画';
+    const entries = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      if (!isImage(file.name)) continue;
+      const rel = file.webkitRelativePath;
+      const slash = rel ? rel.indexOf('/') : -1;
+      entries.push({ path: slash !== -1 ? rel.slice(slash + 1) : file.name, getFile: async () => file });
+    }
+    await nextFrame();
+    if (await registerSource(entries, root, null, event.target.dataset.sourceId || null, pendingSmb)) {
+      toast(`已在本机打开 ${entries.length} 张图片，封面将按需加载。`);
+    }
+  } catch (error) {
+    console.warn('目录读取失败', error);
+    toast('目录读取失败，请重试或改为逐本选择单个漫画文件夹。', 7000);
+  }
   finally { busy = false; pendingSmb = ''; event.target.value = ''; renderSourceRows(); }
 });
 $('imageInput').addEventListener('change', async event => {
@@ -340,15 +393,47 @@ function renderLibrary() {
 }
 function setupCovers() {
   thumbnailObserver?.disconnect();
+  const token = ++coverToken;
+  const queue = [];
+  let active = 0;
+  const MAX_CONCURRENT = 2;
+
+  const pump = () => {
+    while (active < MAX_CONCURRENT && queue.length && token === coverToken) {
+      const img = queue.shift();
+      if (!img.isConnected) continue;
+      const b = findBook(img.dataset.cover);
+      if (!b || !b.chapters[0]?.pages[0]) continue;
+      active++;
+      pageURL(b.chapters[0].pages[0], b.sourceId)
+        .then(url => {
+          if (token !== coverToken || !img.isConnected) return;
+          img.decoding = 'async';
+          img.src = url;
+          return Promise.race([
+            img.decode().catch(() => {}),
+            new Promise(resolve => setTimeout(resolve, 4000)),
+          ]);
+        })
+        .catch(() => {
+          if (img.isConnected) img.alt = '封面暂不可用，请重新连接目录';
+        })
+        .finally(() => {
+          active--;
+          pump();
+        });
+    }
+  };
+
   thumbnailObserver = new IntersectionObserver(items => {
     for (const item of items) if (item.isIntersecting) {
-      const img = item.target; thumbnailObserver.unobserve(img);
-      const b = findBook(img.dataset.cover);
-      if (!b) continue;
-      pageURL(b.chapters[0].pages[0], b.sourceId).then(url=>{ if(img.isConnected) img.src=url; }).catch(()=>{img.alt='封面暂不可用，请重新连接目录';});
+      const img = item.target;
+      thumbnailObserver.unobserve(img);
+      queue.push(img);
     }
-  }, {rootMargin:'200px'});
-  document.querySelectorAll('img[data-cover]').forEach(img=>thumbnailObserver.observe(img));
+    pump();
+  }, { rootMargin: '80px' });
+  document.querySelectorAll('img[data-cover]').forEach(img => thumbnailObserver.observe(img));
 }
 function renderHistory() {
   const list = Object.entries(state.history).sort((a,b)=>b[1].time-a[1].time);

@@ -41,3 +41,15 @@ test('阅读进度跨章节累计',()=>{
   const [book]=buildLibrary(files(['1/1.jpg','1/2.jpg','2/1.jpg','2/2.jpg']), '漫画','r');
   assert.equal(progressFor(book,1,0),75);assert.equal(progressFor(book,1,1),100);
 });
+test('大型多本书库（25本/2500页）能快速整理并保持章节顺序',()=>{
+  const paths=[];
+  for(let b=1;b<=25;b++)for(let c=1;c<=10;c++)for(let p=1;p<=10;p++)paths.push(`漫画${b}/第${c}话/${p}.jpg`);
+  const t0=performance.now();
+  const lib=buildLibrary(files(paths),'SMB总目录','root');
+  assert.equal(lib.length,25);
+  assert.equal(lib[0].chapters.length,10);
+  assert.equal(lib[0].pageCount,100);
+  assert.equal(lib[1].title,'漫画2');
+  assert.equal(lib[0].chapters[1].title,'第2话');
+  assert.ok(performance.now()-t0<1500);
+});
