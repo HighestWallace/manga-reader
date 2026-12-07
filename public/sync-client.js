@@ -1,5 +1,17 @@
 import { normalizeSmb } from './core.js';
 
+export function normalizeSyncName(name) {
+  const clean = String(name ?? '').trim().replace(/\s+/g, ' ').normalize('NFC');
+  if (!clean || clean.length > 200 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(clean)) {
+    throw new Error('请输入有效的同步名称（1–200 个字符），例如漫画名或书库名');
+  }
+  return clean;
+}
+export async function nameAliasKey(name) {
+  const normalized = `name:${normalizeSyncName(name).toLowerCase()}`;
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalized));
+  return [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
 export async function smbAliasKey(address,rootName='') {
   const url=new URL(normalizeSmb(address));
   // Host aliases can be linked explicitly; relative paths preserve case.
@@ -55,9 +67,10 @@ export function createSyncClient({ state, save, onRemote, onLibraries=()=>{}, on
     state.sync.pending[key]={libraryId,bookKey:bookKey.normalize('NFC'),record:{...record},eventId:crypto.randomUUID(),readAt,seed};
     status('pending');save();clearTimeout(timer);timer=setTimeout(sync,1500);
   }
-  async function bind(source,address,libraryId=null) {
-    const aliasKey=await smbAliasKey(address,source.name);
-    const result=await request({action:'bind',aliasKey,name:source.name.slice(0,200),grouping:source.grouping||'auto',libraryId});
+  async function bind(source,syncName,libraryId=null) {
+    const cleanName=normalizeSyncName(syncName || source?.name || '');
+    const aliasKey=await nameAliasKey(cleanName);
+    const result=await request({action:'bind',aliasKey,name:cleanName,grouping:source.grouping||'auto',libraryId});
     accept(result.progress||[]);
     await sync();return result.library;
   }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { handleSyncRequest } from '../lib/server-sync.mjs';
-import { createSyncClient, smbAliasKey, progressFingerprint } from '../public/sync-client.js';
+import { createSyncClient, nameAliasKey, normalizeSyncName, smbAliasKey, progressFingerprint } from '../public/sync-client.js';
 
 class LocalD1 {
   constructor(){this.db=new DatabaseSync(':memory:');this.db.exec('PRAGMA foreign_keys=ON');for(const name of readdirSync(new URL('../drizzle/',import.meta.url)).filter(n=>n.endsWith('.sql')).sort())this.db.exec(readFileSync(new URL('../drizzle/'+name,import.meta.url),'utf8'));}
@@ -52,19 +52,24 @@ test('未登录、跨站写入、非法页码、越权书库均被拒绝',async(
   assert.equal((await call({action:'progress',entries:[{...entry,record:{...record(),page:20}}]})).status,400);
   assert.equal((await call()).progress.length,0);
 });
-test('目录标识规范化主机与 Unicode，文件夹不同不会误匹配',async()=>{
+test('同步名称规范化大小写、空格与 Unicode，不同名称不会误匹配',async()=>{
+  assert.equal(normalizeSyncName('  海贼王  '), '海贼王');
+  assert.equal(await nameAliasKey('One  Piece'), await nameAliasKey('one piece'));
+  assert.equal(await nameAliasKey('ガ'), await nameAliasKey('カ\u3099'));
+  assert.notEqual(await nameAliasKey('作品A'), await nameAliasKey('作品B'));
+  assert.throws(() => normalizeSyncName('   '));
   assert.equal(await smbAliasKey('smb://NAS/Comics/','ガ'),await smbAliasKey('smb://nas/Comics','カ\u3099'));
   assert.notEqual(await smbAliasKey('smb://nas/Comics','作品A'),await smbAliasKey('smb://nas/Comics','作品B'));
   assert.equal(progressFingerprint(record(2)),progressFingerprint({...record(2),time:999999}));
 });
-test('两个设备通过独立本机状态接续，旧本机导入与断网旧进度不覆盖云端',async()=>{
+test('两个设备本地文件夹名不同，只要绑定同名即可匹配并接续统一进度',async()=>{
   const db=new LocalD1();let time=Date.now()-5000;
   const fetcher=async(_url,options={})=>handleSyncRequest(new Request('https://reader.test/api/sync',{...options,headers:{...options.headers,'oai-authenticated-user-id':'owner',origin:'https://reader.test'}}),db);
   const receivedA=[],receivedB=[];
   const a=createSyncClient({state:{},save(){},onRemote:r=>receivedA.push(r),fetcher,now:()=>time});
   const b=createSyncClient({state:{},save(){},onRemote:r=>receivedB.push(r),fetcher,now:()=>time});
-  const library=await a.bind({name:'Comic',grouping:'single'},'smb://nas/Comics');
-  const same=await b.bind({name:'Comic',grouping:'single'},'smb://nas/Comics');assert.equal(same.id,library.id);
+  const library=await a.bind({name:'Mac_Local_Folder',grouping:'single'},'网球王子');
+  const same=await b.bind({name:'iPad_SMB_Folder',grouping:'single'},'  网球王子 ');assert.equal(same.id,library.id);assert.equal(same.name,'网球王子');
   a.mark(library.id,'.',record(5));await a.sync();await b.sync();assert.equal(receivedB.at(-1).record.page,5);
   b.mark(library.id,'.',record(13));await b.sync();await a.sync();assert.equal(receivedA.at(-1).record.page,13);
   a.mark(library.id,'.',record(0),true);await a.sync();assert.equal((await api(db)()).progress[0].record.page,13);

@@ -232,16 +232,16 @@
   <div class="dialog-body">
     <p id="syncMessage" class="muted">使用同一个 ChatGPT 账号同步章节和页码。</p>
     <a id="syncSignIn" class="button primary" href="/signin-with-chatgpt?return_to=/" target="_top" hidden>登录 ChatGPT</a>
-    <p class="sync-note">只同步目录标识、相对路径和阅读记录。漫画图片、SMB 账号密码仍留在本机。</p>
-    <label class="field-label" for="syncSource">这台设备的文件夹</label>
+    <p class="sync-note">只同步名称标识、相对路径和阅读记录。漫画图片、SMB 账号密码仍留在本机。</p>
+    <label class="field-label" for="syncSource">这台设备的漫画 / 文件夹</label>
     <select id="syncSource" class="full-width"></select>
     <p id="syncBoundInfo" class="muted"></p>
-    <label class="field-label" for="syncAddress">这个文件夹的完整 SMB 地址</label>
-    <input id="syncAddress" type="text" placeholder="smb://nas/Comics/漫画名" autocomplete="off" spellcheck="false">
-    <p class="sync-note">两台设备应选择相同层级的文件夹。自动匹配会核对 SMB 地址和文件夹名；每台设备仍需单独允许目录访问。</p>
-    <label class="field-label" for="syncTarget">绑定到哪个书库</label>
-    <select id="syncTarget" class="full-width"><option value="">按 SMB 地址自动匹配 / 新建</option></select>
-    <p class="sync-note">IP、域名或挂载名称不同，但实际是同一个目录时，手动选择已有书库。</p>
+    <label class="field-label" for="syncName">同步名称（多设备同名自动匹配）</label>
+    <input id="syncName" type="text" placeholder="例如：海贼王 / 我的漫画库" autocomplete="off" spellcheck="false">
+    <p class="sync-note">多台设备点击绑定同步并命名为相同名称，即可自动匹配并统一阅读进度；无需填写 SMB 地址，本机文件夹与 SMB 目录可跨设备互通。</p>
+    <label class="field-label" for="syncTarget">或直接选择已有同步名称</label>
+    <select id="syncTarget" class="full-width"><option value="">按同步名称自动匹配 / 新建</option></select>
+    <p class="sync-note">其他设备已经绑定过时，可直接在此选择已有名称，或输入相同名称自动匹配。</p>
     <p id="syncError" class="field-error" role="alert"></p>
     <div class="smb-actions">
       <button id="bindSync" class="button primary">绑定并同步</button>

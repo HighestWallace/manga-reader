@@ -1,6 +1,6 @@
 import { buildLibrary, escapeHTML as esc, isImage, naturalSort, normalizeSmb, progressFor, spreadIndices } from './core.js';
 import { restoreAuthorizedSources } from './permissions.js';
-import { createSyncClient, progressFingerprint, syncKey } from './sync-client.js';
+import { createSyncClient, normalizeSyncName, progressFingerprint, syncKey } from './sync-client.js';
 
 const $ = id => document.getElementById(id);
 const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -45,8 +45,7 @@ function clearPickerWatch() {
   clearTimeout(pickerStallTimer);
 }
 const deferredCloud = new Map();
-const autoBinding = new Set();
-const cloudSync = createSyncClient({state,save,onRemote:receiveCloudProgress,onStatus:renderSyncStatus,onLibraries:()=>{renderSyncLibraries();autoBindSmbSources();}});
+const cloudSync = createSyncClient({state,save,onRemote:receiveCloudProgress,onStatus:renderSyncStatus,onLibraries:()=>{renderSyncLibraries();}});
 
 function save() {
   try { localStorage.setItem(STORAGE, JSON.stringify(state)); }
@@ -113,14 +112,13 @@ function renderSyncStatus(phase) {
   const labels={connecting:'同步中',synced:bound?'已同步':'已连接',pending:'待同步',offline:'离线',login:'需登录'};
   $('syncStatus').textContent=labels[phase]||'同步';
   if($('syncButton'))$('syncButton').dataset.phase=phase||'connecting';
-  $('syncMessage').textContent=phase==='offline'?'当前离线，阅读记录先保存在本机，恢复连接后重试。':phase==='login'?'请登录同一个 ChatGPT 账号以同步。':bound?'同一个账号、同一个书库，共用章节与页码记录。':'同步服务已连接。绑定本机文件夹后，才会共享阅读记录。';
+  $('syncMessage').textContent=phase==='offline'?'当前离线，阅读记录先保存在本机，恢复连接后重试。':phase==='login'?'请登录同一个 ChatGPT 账号以同步。':bound?'同一个账号、同一个书库，共用章节与页码记录。':'同步服务已连接。给漫画命名并绑定同步后，多设备同名即可共享进度。';
   $('syncSignIn').hidden=phase!=='login';
-  if(phase==='synced')autoBindSmbSources();
 }
 function renderSyncLibraries() {
   if(!$('syncTarget'))return;
   const previous=$('syncTarget').value;
-  $('syncTarget').innerHTML='<option value="">按 SMB 地址自动匹配 / 新建</option>'+cloudSync.libraries.map(l=>`<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('');
+  $('syncTarget').innerHTML='<option value="">按同步名称自动匹配 / 新建</option>'+cloudSync.libraries.map(l=>`<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('');
   if([...$('syncTarget').options].some(o=>o.value===previous))$('syncTarget').value=previous;
 }
 function receiveCloudProgress(remote) {
@@ -138,23 +136,14 @@ function restoreCloudHistory(source) {
   const keys=new Set([...(libraries.get(source.id)||[]).map(b=>b.key),...entries.map(h=>h.bookKey)]);
   for(const key of keys){const remote=cloudSync.remote(source.syncLibraryId,key);if(remote)receiveCloudProgress(remote);}
 }
-async function applySyncBinding(source,library,address) {
-  source.syncLibraryId=library.id;source.syncOptOut=false;source.smb=address;source.grouping=library.grouping;
+async function applySyncBinding(source,library,syncName) {
+  source.syncLibraryId=library.id;source.syncName=library.name||syncName;source.syncOptOut=false;source.grouping=library.grouping;
   if(rawSources.has(source.id))libraries.set(source.id,buildLibrary(rawSources.get(source.id),source.name,source.id,source.grouping));
   restoreCloudHistory(source);
   for(const history of Object.values(state.history).filter(h=>h.sourceId===source.id)){
     if(!cloudSync.remote(library.id,history.bookKey))cloudSync.mark(library.id,history.bookKey,history,true);
   }
   save();renderLibrary();renderHistory();renderSyncStatus(cloudSync.phase);
-}
-async function autoBindSmbSources() {
-  if(['offline','login','connecting'].includes(cloudSync.phase))return;
-  for(const source of state.sources.filter(s=>s.smb&&!s.syncLibraryId&&!s.syncOptOut&&!s.demo)){
-    if(autoBinding.has(source.id))continue;autoBinding.add(source.id);
-    try{const library=await cloudSync.bind(source,source.smb);await applySyncBinding(source,library,source.smb);}
-    catch{/* Manual binding exposes validation and login errors without interrupting reading. */}
-    finally{autoBinding.delete(source.id);}
-  }
 }
 function showSyncDialog(sourceId=null) {
   const sources=state.sources.filter(s=>!s.demo);
@@ -165,10 +154,12 @@ function showSyncDialog(sourceId=null) {
 }
 function updateSyncSourceForm() {
   const source=sourceFor(syncSourceId);
-  $('syncAddress').value=source?.smb||'';$('syncError').textContent='';
+  const boundLib=cloudSync.libraries.find(l=>l.id===source?.syncLibraryId);
+  const currentName=source?.syncName||boundLib?.name||source?.name||'';
+  $('syncName').value=currentName;$('syncError').textContent='';
   $('bindSync').disabled=!source;$('unbindSync').hidden=!source?.syncLibraryId;
   $('syncTarget').value=source?.syncLibraryId||'';
-  $('syncBoundInfo').textContent=source?.syncLibraryId?'此设备已绑定到云端书库。其他设备选择同一书库即可接续阅读。':source?'填写这个文件夹对应的完整 SMB 地址；另一台设备选择相同层级的文件夹。':'请先添加本机漫画文件夹，再绑定同步。';
+  $('syncBoundInfo').textContent=source?.syncLibraryId?`此设备已绑定同步名称「${source.syncName||boundLib?.name||source.name}」。其他设备命名同名即可接续阅读。`:source?'给这本漫画或目录起一个同步名称；其他设备绑定时输入相同名称即可自动匹配进度。':'请先添加漫画文件夹，再绑定同步。';
 }
 function revokeSource(id) {
   for (const [key, url] of urls) if (key.startsWith(`${id}:`)) { URL.revokeObjectURL(url); urls.delete(key); }
@@ -240,7 +231,6 @@ async function registerSource(entries, name, handle = null, existingId = null, s
   if (source.smb) { recordSmb(source.smb, true); }
   save(); renderLibrary(); renderHistory();
   restoreCloudHistory(source);
-  if(source.smb && !source.syncLibraryId)autoBindSmbSources();
   return true;
 }
 
@@ -351,9 +341,10 @@ function sourceStateKey(source) {
 function renderSourceRows() {
   $('sourceList').innerHTML = state.sources.map(s => {
     const statusKey = sourceStateKey(s);
+    const syncLabel = s.syncLibraryId ? ` · 已同步：${s.syncName || '已绑定'}` : '';
     const meta = s.demo
       ? '示例书库 · 不含真实漫画'
-      : `${s.smb?'SMB 目录':'本地目录'} · ${s.pageCount || 0} 张图片${s.syncLibraryId?' · 已绑定同步':''}`;
+      : `${s.smb?'SMB 目录':'本地目录'} · ${s.pageCount || 0} 张图片${syncLabel}`;
     return `<div class="source-row" data-status="${esc(statusKey)}"><div class="source-icon">${icon(s.smb?'server':'folder')}</div><div class="source-label"><div class="source-title-line"><strong>${esc(s.name)}</strong><span class="source-badge">${esc(sourceConnectionLabel(s))}</span></div><small>${esc(meta)}</small></div><div class="source-controls">${s.demo?'':`<select data-group="${esc(s.id)}" aria-label="${esc(s.name)} 的目录识别" ${busy||s.syncLibraryId?'disabled':''} title="同步书库在各设备使用同一识别方式；需调整时先解除本机绑定"><option value="auto" ${s.grouping==='auto'?'selected':''}>自动识别</option><option value="single" ${s.grouping==='single'?'selected':''}>作为单本</option><option value="multiple" ${s.grouping==='multiple'?'selected':''}>作为多本</option></select><button class="button outline" data-reconnect="${esc(s.id)}" ${busy?'disabled':''}>${sourceStatus.get(s.id)==='loading'?'恢复中…':libraries.has(s.id)?'刷新目录':handles.has(s.id)?'确认访问':'重新选择'}</button><button class="button outline" data-sync-source="${esc(s.id)}">${s.syncLibraryId?'同步设置':'绑定同步'}</button>`}<button class="icon-button" data-remove="${esc(s.id)}" ${busy?'disabled':''} aria-label="从书架移除 ${esc(s.name)}">${icon('close')}</button></div></div>`;
   }).join('');
 }
@@ -746,19 +737,23 @@ applyTheme();
 $('syncButton').onclick=()=>showSyncDialog();
 $('syncNow').onclick=()=>cloudSync.sync();
 $('syncSource').onchange=event=>{syncSourceId=event.target.value;updateSyncSourceForm();};
+$('syncTarget').onchange=event=>{
+  const picked=cloudSync.libraries.find(l=>l.id===event.target.value);
+  if(picked)$('syncName').value=picked.name;
+};
 $('bindSync').onclick=async()=>{
   const source=sourceFor(syncSourceId);if(!source)return;
   $('syncError').textContent='';$('bindSync').disabled=true;
   try{
-    const address=normalizeSmb($('syncAddress').value),target=$('syncTarget').value||null;
-    const library=await cloudSync.bind(source,address,target);await applySyncBinding(source,library,address);
-    updateSyncSourceForm();await cloudSync.sync();toast('已绑定同步书库；其他设备使用同一账号和对应的 SMB 地址即可接续。',6500);
+    const syncName=normalizeSyncName($('syncName').value),target=$('syncTarget').value||null;
+    const library=await cloudSync.bind(source,syncName,target);await applySyncBinding(source,library,syncName);
+    updateSyncSourceForm();await cloudSync.sync();toast(`已绑定同步名称「${library.name}」；其他设备命名为同名即可接续进度。`,6500);
   }catch(error){$('syncError').textContent=error.message;}
   finally{$('bindSync').disabled=false;}
 };
 $('unbindSync').onclick=()=>{
   const source=sourceFor(syncSourceId);if(!source)return;
-  delete source.syncLibraryId;source.syncOptOut=true;save();updateSyncSourceForm();renderLibrary();renderSyncStatus(cloudSync.phase);
+  delete source.syncLibraryId;delete source.syncName;source.syncOptOut=true;save();updateSyncSourceForm();renderLibrary();renderSyncStatus(cloudSync.phase);
   toast('已解除这台设备的绑定，云端记录仍然保留。');
 };
 
