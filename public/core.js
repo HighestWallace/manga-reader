@@ -7,6 +7,64 @@ export const chapterLike = name => /^(?:\d+|第\s*(?:\d+|[一二三四五六七�
 // Entries only contain relative paths and lazy file getters, never file contents.
 const nfc = s => (/^[\x00-\x7f]*$/.test(s) ? s : s.normalize('NFC'));
 
+const EXPLICIT_VOLUME_RE = /^(.*?)[\s._\-—–]*?(?:[\[【(（]\s*((?:第\s*(?:\d+|[一二三四五六七八九十百千]+)\s*[卷册话集回部篇]|(?:vol(?:ume)?|ch(?:apter)?|ep(?:isode)?|part|tome|v)\s*\.?\s*\d+(?:\.\d+)?|(?:卷|册|话|集)\s*(?:\d+|[一二三四五六七八九十百千]+)|[上中下]册|番外篇?|外传|完结篇|全一?[卷册]|\d+(?:\.\d+)?))\s*[\]】)）]|((?:第\s*(?:\d+|[一二三四五六七八九十百千]+)\s*[卷册话集回部篇]|(?:vol(?:ume)?|ch(?:apter)?|ep(?:isode)?|part|tome)\s*\.?\s*\d+(?:\.\d+)?|(?<=[\s._\-—–])v\s*\.?\s*\d+(?:\.\d+)?|(?<=[\s._\-—–])(?:卷|册|话|集)\s*(?:\d+|[一二三四五六七八九十百千]+)|(?<=[\s._\-—–])(?:[上中下]册|番外篇?|外传|完结篇))))\s*$/i;
+const SEPARATED_NUMBER_RE = /^(.*?)[\s._\-—–]+(\d{1,4}(?:\.\d+)?)\s*$/;
+const VOLUME_NUM_RE = /(?:第\s*(\d+(?:\.\d+)?)\s*[卷册话集回部篇]?|(?:vol(?:ume)?|ch(?:apter)?|ep(?:isode)?|part|tome|v)\s*\.?\s*(\d+(?:\.\d+)?)|(?:卷|册|话|集)\s*(\d+(?:\.\d+)?)|[\[【(（]\s*(\d+(?:\.\d+)?)\s*[\]】)）]|(?:^|[\s._\-—–]+)(\d+(?:\.\d+)?)\s*$)/i;
+
+function extractVolumeNumber(label) {
+  const m = String(label ?? '').trim().match(VOLUME_NUM_RE);
+  if (!m) return null;
+  const raw = m[1] || m[2] || m[3] || m[4] || m[5];
+  if (raw === undefined) return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : null;
+}
+
+function compareVolumes(a, b) {
+  const na = extractVolumeNumber(a);
+  const nb = extractVolumeNumber(b);
+  if (na !== null && nb !== null && na !== nb) return na - nb;
+  return naturalSort(a, b);
+}
+
+export function splitSeriesAndVolume(rawTitle) {
+  const title = nfc(String(rawTitle ?? '').trim());
+  const explicit = title.match(EXPLICIT_VOLUME_RE);
+  if (explicit) {
+    const base = explicit[1].trim().replace(/[\s._\-—–]+$/, '');
+    const volume = (explicit[2] || explicit[3] || '').trim();
+    if (base && volume) return { seriesTitle: base, volumeLabel: volume, explicit: true };
+  }
+  const separated = title.match(SEPARATED_NUMBER_RE);
+  if (separated) {
+    const base = separated[1].trim().replace(/[\s._\-—–]+$/, '');
+    const volume = separated[2].trim();
+    if (base && volume) return { seriesTitle: base, volumeLabel: volume, explicit: false };
+  }
+  return { seriesTitle: title, volumeLabel: '', explicit: false };
+}
+
+function detectSingleSeriesRoot(tops) {
+  if (!tops.length) return { single: false, seriesTitle: '' };
+  if (tops.every(chapterLike)) return { single: true, seriesTitle: '' };
+  if (tops.length < 2) return { single: false, seriesTitle: '' };
+  let sharedKey = '';
+  let sharedTitle = '';
+  for (const name of tops) {
+    if (chapterLike(name)) continue;
+    const parsed = splitSeriesAndVolume(name);
+    if (!parsed.volumeLabel) return { single: false, seriesTitle: '' };
+    const k = parsed.seriesTitle.toLowerCase();
+    if (!sharedKey) {
+      sharedKey = k;
+      sharedTitle = parsed.seriesTitle;
+    } else if (sharedKey !== k) {
+      return { single: false, seriesTitle: '' };
+    }
+  }
+  return sharedKey ? { single: true, seriesTitle: sharedTitle } : { single: false, seriesTitle: '' };
+}
+
 export function buildLibrary(entries, rootName, sourceId, grouping = 'auto') {
   rootName = nfc(rootName);
   const images = [];
@@ -26,13 +84,15 @@ export function buildLibrary(entries, rootName, sourceId, grouping = 'auto') {
     }
   }
   const tops = [...topSet];
-  const singleBook = grouping === 'single' || (grouping === 'auto' && (rootHasPages || tops.every(chapterLike)));
+  const rootDetection = grouping === 'auto' && !rootHasPages ? detectSingleSeriesRoot(tops) : { single: false, seriesTitle: '' };
+  const singleBook = grouping === 'single' || (grouping === 'auto' && (rootHasPages || rootDetection.single));
+  const resolvedRootTitle = rootDetection.seriesTitle || rootName;
   const series = new Map();
   const chapterMaps = new Map();
   for (const image of images) {
     const parts = image.path.split('/');
     const hasSubdir = parts.length > 1;
-    const title = singleBook || !hasSubdir ? rootName : parts.shift();
+    const title = singleBook || !hasSubdir ? resolvedRootTitle : parts.shift();
     const name = parts.pop();
     const chapterPath = parts.join('/');
     const key = singleBook || !hasSubdir ? '.' : title;
@@ -46,14 +106,21 @@ export function buildLibrary(entries, rootName, sourceId, grouping = 'auto') {
     }
     let chapter = cmap.get(chapterPath);
     if (!chapter) {
-      chapter = { path: chapterPath, title: chapterPath || '单行本', pages: [] };
+      let chapterTitle = chapterPath || '单行本';
+      if (singleBook && rootDetection.seriesTitle && chapterPath && !chapterPath.includes('/')) {
+        const parsed = splitSeriesAndVolume(chapterPath);
+        if (parsed.volumeLabel && parsed.seriesTitle.toLowerCase() === rootDetection.seriesTitle.toLowerCase()) {
+          chapterTitle = /^\d+(?:\.\d+)?$/.test(parsed.volumeLabel) ? `第 ${parsed.volumeLabel} 册` : parsed.volumeLabel;
+        }
+      }
+      chapter = { path: chapterPath, title: chapterTitle, pages: [] };
       cmap.set(chapterPath, chapter);
       book.chapters.push(chapter);
     }
     chapter.pages.push({ ...image, name });
   }
   for (const book of series.values()) {
-    book.chapters.sort((a, b) => naturalSort(a.path, b.path));
+    book.chapters.sort((a, b) => (rootDetection.seriesTitle ? compareVolumes(a.title, b.title) : naturalSort(a.path, b.path)));
     let total = 0;
     for (const chapter of book.chapters) {
       chapter.pages.sort((a, b) => naturalSort(a.name, b.name));
@@ -84,39 +151,32 @@ export function progressFor(book, chapter, page, fraction = 0) {
   return Math.min(100, Math.round(((before + page + 1 + fraction) / book.pageCount) * 100));
 }
 
-const EXPLICIT_VOLUME_RE = /^(.*?)[\s._\-—–]*?(?:[\[【(（]\s*((?:第\s*(?:\d+|[一二三四五六七八九十百千]+)\s*[卷册话集回部篇]|(?:vol(?:ume)?|ch(?:apter)?|ep(?:isode)?|part|tome|v)\s*\.?\s*\d+(?:\.\d+)?|(?:卷|册|话|集)\s*(?:\d+|[一二三四五六七八九十百千]+)|[上中下]册|番外篇?|外传|完结篇|全一?[卷册]|\d+(?:\.\d+)?))\s*[\]】)）]|((?:第\s*(?:\d+|[一二三四五六七八九十百千]+)\s*[卷册话集回部篇]|(?:vol(?:ume)?|ch(?:apter)?|ep(?:isode)?|part|tome)\s*\.?\s*\d+(?:\.\d+)?|(?<=[\s._\-—–])v\s*\.?\s*\d+(?:\.\d+)?|(?<=[\s._\-—–])(?:卷|册|话|集)\s*(?:\d+|[一二三四五六七八九十百千]+)|(?<=[\s._\-—–])(?:[上中下]册|番外篇?|外传|完结篇))))\s*$/i;
-const SEPARATED_NUMBER_RE = /^(.*?)[\s._\-—–]+(\d{1,4}(?:\.\d+)?)\s*$/;
-
-export function splitSeriesAndVolume(rawTitle) {
-  const title = nfc(String(rawTitle ?? '').trim());
-  const explicit = title.match(EXPLICIT_VOLUME_RE);
-  if (explicit) {
-    const base = explicit[1].trim().replace(/[\s._\-—–]+$/, '');
-    const volume = (explicit[2] || explicit[3] || '').trim();
-    if (base && volume) return { seriesTitle: base, volumeLabel: volume, explicit: true };
-  }
-  const separated = title.match(SEPARATED_NUMBER_RE);
-  if (separated) {
-    const base = separated[1].trim().replace(/[\s._\-—–]+$/, '');
-    const volume = separated[2].trim();
-    if (base && volume) return { seriesTitle: base, volumeLabel: volume, explicit: false };
-  }
-  return { seriesTitle: title, volumeLabel: '', explicit: false };
-}
-
 export function groupSeries(books) {
-  const parsed = books.map(book => ({ book, ...splitSeriesAndVolume(book.title) }));
+  const parsed = books.map(book => ({ book, isChapterOnly: chapterLike(book.title), ...splitSeriesAndVolume(book.title) }));
   const baseCounts = new Map();
+  const sourceSeries = new Map();
   for (const entry of parsed) {
+    if (entry.isChapterOnly) continue;
     const k = entry.seriesTitle.toLowerCase();
     baseCounts.set(k, (baseCounts.get(k) || 0) + 1);
+    let set = sourceSeries.get(entry.book.sourceId);
+    if (!set) { set = new Map(); sourceSeries.set(entry.book.sourceId, set); }
+    set.set(k, entry.seriesTitle);
   }
   const groups = new Map();
   for (const entry of parsed) {
     const candidateKey = entry.seriesTitle.toLowerCase();
-    const useSplit = entry.explicit || (entry.volumeLabel && (baseCounts.get(candidateKey) || 0) >= 2);
-    const seriesTitle = useSplit ? entry.seriesTitle : nfc(entry.book.title.trim());
-    const volumeLabel = useSplit ? entry.volumeLabel : '';
+    const sameSourceMap = sourceSeries.get(entry.book.sourceId);
+    let seriesTitle;
+    let volumeLabel;
+    if (entry.isChapterOnly && sameSourceMap && sameSourceMap.size === 1) {
+      seriesTitle = [...sameSourceMap.values()][0];
+      volumeLabel = nfc(entry.book.title.trim());
+    } else {
+      const useSplit = entry.explicit || (entry.volumeLabel && (baseCounts.get(candidateKey) || 0) >= 2);
+      seriesTitle = useSplit ? entry.seriesTitle : nfc(entry.book.title.trim());
+      volumeLabel = useSplit ? entry.volumeLabel : '';
+    }
     const key = seriesTitle.toLowerCase();
     let group = groups.get(key);
     if (!group) {
@@ -127,7 +187,7 @@ export function groupSeries(books) {
   }
   const result = [];
   for (const group of groups.values()) {
-    group.entries.sort((a, b) => naturalSort(a.volumeLabel || a.book.title, b.volumeLabel || b.book.title));
+    group.entries.sort((a, b) => compareVolumes(a.volumeLabel || a.book.title, b.volumeLabel || b.book.title));
     const mergedBooks = group.entries.map(e => e.book);
     const items = [];
     let hasSections = false;

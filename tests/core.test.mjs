@@ -79,3 +79,19 @@ test('首页按漫画名合并同漫画下所有分册到二级目录，且不�
   assert.ok(series.some(s=>s.title==='网球王子'));
   assert.ok(series.some(s=>s.title==='网球王子新'));
 });
+test('同一漫画目录下混有“漫画名_(1..10)”与纯“Vol.11”时合并为同一本书并按卷号排序',()=>{
+  const entries=[];
+  for(let i=1;i<=10;i++)entries.push(`為什麼老師會在這裡!_(${i})/1.jpg`);
+  entries.push('Vol.11/1.jpg');
+  const root='[为什么老师会在这里！？][蘇募ロウ][Vol.01-Vol.11][尖端][电子版]';
+  const autoBooks=buildLibrary(files(entries), root, 'src', 'auto');
+  assert.equal(autoBooks.length, 1);
+  assert.equal(autoBooks[0].title, '為什麼老師會在這裡!');
+  assert.equal(autoBooks[0].chapters.length, 11);
+  assert.deepEqual(autoBooks[0].chapters.map(c=>c.title), ['第 1 册','第 2 册','第 3 册','第 4 册','第 5 册','第 6 册','第 7 册','第 8 册','第 9 册','第 10 册','Vol.11']);
+  const multiBooks=buildLibrary(files(entries), root, 'src', 'multiple');
+  const merged=groupSeries(multiBooks);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].title, '為什麼老師會在這裡!');
+  assert.deepEqual(merged[0].items.map(i=>i.title), ['1','2','3','4','5','6','7','8','9','10','Vol.11']);
+});

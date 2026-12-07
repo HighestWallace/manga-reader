@@ -119,7 +119,8 @@ function seriesProgress(series) {
     beforePages += b.pageCount;
   }
   const inBookPages = Math.round(((latestHistory.percent || 0) / 100) * latestBook.pageCount);
-  const percent = series.pageCount ? Math.min(100, Math.round(((beforePages + inBookPages) / series.pageCount) * 100)) : 0;
+  const rawPct = series.pageCount ? Math.round(((beforePages + inBookPages) / series.pageCount) * 100) : 0;
+  const percent = Math.min(100, (latestHistory.page > 0 || beforePages > 0) ? Math.max(1, rawPct) : rawPct);
   return { latestBook, latestHistory, percent, time: latestHistory.time || 0 };
 }
 function sourceFor(id) { return state.sources.find(s => s.id === id); }
