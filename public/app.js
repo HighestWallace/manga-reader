@@ -5,7 +5,7 @@ import { createSyncClient, progressFingerprint, syncKey } from './sync-client.js
 const $ = id => document.getElementById(id);
 const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const STORAGE = 'manxia.state.v1';
-const defaults = { sources: [], history: {}, smb: [], lastSmb: '', settings: { mode: 'spread', direction: 'rtl', coverAlone: true, width: 85 } };
+const defaults = { sources: [], history: {}, smb: [], lastSmb: '', settings: { mode: 'spread', direction: 'rtl', coverAlone: true, width: 85, theme: 'auto' } };
 let storageAvailable = true;
 let hasSavedState = false;
 function loadState() {
@@ -83,10 +83,26 @@ function findBook(id) { return books().find(b => b.id === id); }
 function sourceFor(id) { return state.sources.find(s => s.id === id); }
 function dateLabel(time) { return new Date(time).toLocaleString('zh-CN', { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' }); }
 function displayAddress(address) { try { return decodeURI(address); } catch { return address; } }
+function resolvedTheme() {
+  const pref = state.settings.theme || 'auto';
+  if (pref === 'dark' || pref === 'light') return pref;
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+function applyTheme() {
+  const theme = resolvedTheme();
+  document.documentElement.dataset.theme = theme;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#111312' : '#f4f2ec');
+  if ($('themeToggle')) {
+    $('themeToggle').setAttribute('aria-label', theme === 'dark' ? '切换浅色主题' : '切换深色主题');
+    $('themeToggle').title = theme === 'dark' ? '切换浅色主题' : '切换深色主题';
+  }
+}
 function renderSyncStatus(phase) {
   const bound=state.sources.some(s=>s.syncLibraryId);
   const labels={connecting:'同步中',synced:bound?'已同步':'已连接',pending:'待同步',offline:'离线',login:'需登录'};
   $('syncStatus').textContent=labels[phase]||'同步';
+  if($('syncButton'))$('syncButton').dataset.phase=phase||'connecting';
   $('syncMessage').textContent=phase==='offline'?'当前离线，阅读记录先保存在本机，恢复连接后重试。':phase==='login'?'请登录同一个 ChatGPT 账号以同步。':bound?'同一个账号、同一个书库，共用章节与页码记录。':'同步服务已连接。绑定本机文件夹后，才会共享阅读记录。';
   $('syncSignIn').hidden=phase!=='login';
   if(phase==='synced')autoBindSmbSources();
@@ -275,8 +291,18 @@ function sourceConnectionLabel(source) {
   const labels = { checking:'检查目录权限…', loading:'正在自动恢复…', prompt:'需要点击确认访问', denied:'读取权限未允许', unavailable:'目录不可用，请检查挂载', reselect:'此浏览器需要重新选择目录' };
   return labels[sourceStatus.get(source.id)] || '等待自动恢复';
 }
+function sourceStateKey(source) {
+  if (libraries.has(source.id)) return 'ready';
+  return sourceStatus.get(source.id) || 'checking';
+}
 function renderSourceRows() {
-  $('sourceList').innerHTML = state.sources.map(s => `<div class="source-row">${icon(s.smb?'server':'folder')}<div class="source-label"><strong>${esc(s.name)}</strong><small>${s.demo?'示例书库 · 不含真实漫画':`${s.smb?'SMB 目录':'本地目录'} · ${s.pageCount || 0} 张图片 · ${sourceConnectionLabel(s)}${s.syncLibraryId?' · 已绑定同步':''}`}</small></div>${s.demo?'':`<select data-group="${esc(s.id)}" aria-label="${esc(s.name)} 的目录识别" ${busy||s.syncLibraryId?'disabled':''} title="同步书库在各设备使用同一识别方式；需调整时先解除本机绑定"><option value="auto" ${s.grouping==='auto'?'selected':''}>自动识别</option><option value="single" ${s.grouping==='single'?'selected':''}>作为单本</option><option value="multiple" ${s.grouping==='multiple'?'selected':''}>作为多本</option></select><button class="button outline" data-reconnect="${esc(s.id)}" ${busy?'disabled':''}>${sourceStatus.get(s.id)==='loading'?'恢复中…':libraries.has(s.id)?'刷新目录':handles.has(s.id)?'确认访问':'重新选择'}</button><button class="button outline" data-sync-source="${esc(s.id)}">${s.syncLibraryId?'同步设置':'绑定同步'}</button>`}<button class="icon-button" data-remove="${esc(s.id)}" ${busy?'disabled':''} aria-label="从书架移除 ${esc(s.name)}">${icon('close')}</button></div>`).join('');
+  $('sourceList').innerHTML = state.sources.map(s => {
+    const statusKey = sourceStateKey(s);
+    const meta = s.demo
+      ? '示例书库 · 不含真实漫画'
+      : `${s.smb?'SMB 目录':'本地目录'} · ${s.pageCount || 0} 张图片${s.syncLibraryId?' · 已绑定同步':''}`;
+    return `<div class="source-row" data-status="${esc(statusKey)}"><div class="source-icon">${icon(s.smb?'server':'folder')}</div><div class="source-label"><div class="source-title-line"><strong>${esc(s.name)}</strong><span class="source-badge">${esc(sourceConnectionLabel(s))}</span></div><small>${esc(meta)}</small></div><div class="source-controls">${s.demo?'':`<select data-group="${esc(s.id)}" aria-label="${esc(s.name)} 的目录识别" ${busy||s.syncLibraryId?'disabled':''} title="同步书库在各设备使用同一识别方式；需调整时先解除本机绑定"><option value="auto" ${s.grouping==='auto'?'selected':''}>自动识别</option><option value="single" ${s.grouping==='single'?'selected':''}>作为单本</option><option value="multiple" ${s.grouping==='multiple'?'selected':''}>作为多本</option></select><button class="button outline" data-reconnect="${esc(s.id)}" ${busy?'disabled':''}>${sourceStatus.get(s.id)==='loading'?'恢复中…':libraries.has(s.id)?'刷新目录':handles.has(s.id)?'确认访问':'重新选择'}</button><button class="button outline" data-sync-source="${esc(s.id)}">${s.syncLibraryId?'同步设置':'绑定同步'}</button>`}<button class="icon-button" data-remove="${esc(s.id)}" ${busy?'disabled':''} aria-label="从书架移除 ${esc(s.name)}">${icon('close')}</button></div></div>`;
+  }).join('');
 }
 
 function renderLibrary() {
@@ -287,11 +313,12 @@ function renderLibrary() {
   filtered.sort((a,b) => $('sort').value === 'name' ? naturalSort(a.title,b.title) : (state.history[b.id]?.time||0)-(state.history[a.id]?.time||0) || naturalSort(a.title,b.title));
   $('bookCount').textContent = String(all.length).padStart(2,'0');
   $('navBookCount').textContent = all.length;
-  $('shelfDescription').textContent = all.length ? `${all.length} 本 · ${all.reduce((n,b)=>n+b.chapters.length,0)} 个章节` : state.sources.length ? '打开网页时自动恢复已授权的目录；需要确认的目录会显示在下方。' : '选择漫画总目录或单本漫画文件夹';
+  $('shelfDescription').textContent = all.length ? `共 ${all.length} 本漫画 · ${all.reduce((n,b)=>n+b.chapters.length,0)} 个章节` : state.sources.length ? '打开网页时自动恢复已授权的目录；需要确认的目录会显示在下方。' : '选择漫画总目录或单本漫画文件夹';
   $('emptyState').hidden = all.length > 0 || !!query;
   $('bookGrid').innerHTML = filtered.map(book => {
     const h = state.history[book.id];
-    return `<button class="book-card" data-book="${esc(book.id)}" aria-label="阅读 ${esc(book.title)}"><div class="book-cover"><img data-cover="${esc(book.id)}" alt="${esc(book.title)} 封面" loading="lazy"><span class="book-tag">${sourceFor(book.sourceId)?.demo?'示例':book.chapters.length+' 话'}</span></div><h3>${esc(book.title)}</h3><p>${h?`${esc(h.chapterTitle)} · 第 ${h.page+1} 页`:`${book.chapters.length} 话 · ${book.pageCount} 页`}</p>${h?'<div class="book-progress"><span></span></div>':''}</button>`;
+    const pct = Math.min(100, Math.round(h?.percent || 0));
+    return `<button class="book-card" data-book="${esc(book.id)}" aria-label="阅读 ${esc(book.title)}"><div class="book-cover"><img data-cover="${esc(book.id)}" alt="${esc(book.title)} 封面" loading="lazy"><span class="book-tag">${sourceFor(book.sourceId)?.demo?'示例':book.chapters.length+' 话'}</span>${h?`<span class="book-percent-pill">${pct}%</span><div class="book-progress"><span></span></div>`:''}</div><h3>${esc(book.title)}</h3><p>${h?`${esc(h.chapterTitle)} · 第 ${h.page+1} 页`:`${book.chapters.length} 话 · ${book.pageCount} 页`}</p></button>`;
   }).join('') || (query ? '<p class="no-results">没有找到这本漫画，换个名字试试。</p>' : '');
   // CSP disallows inline styles: progress values are assigned as DOM properties.
   for (const bar of $('bookGrid').querySelectorAll('.book-progress>span')) {
@@ -300,7 +327,15 @@ function renderLibrary() {
   }
   const latest = Object.entries(state.history).filter(([id]) => findBook(id)).sort((a,b)=>b[1].time-a[1].time)[0];
   $('continueSection').hidden = !latest || !!query;
-  $('continueSection').innerHTML = latest ? `<div class="continue-card"><div><h3>${esc(latest[1].title)}</h3><p>${esc(latest[1].chapterTitle)} · 第 ${latest[1].page+1} 页</p></div><button class="button primary" data-book="${esc(latest[0])}">继续阅读</button></div>` : '';
+  if (latest) {
+    const [latestId, latestH] = latest;
+    const pct = Math.min(100, Math.round(latestH.percent || 0));
+    $('continueSection').innerHTML = `<div class="continue-card"><div class="continue-thumb"><img data-cover="${esc(latestId)}" alt="${esc(latestH.title)} 封面" loading="lazy"></div><div class="continue-meta"><span class="continue-eyebrow">继续阅读</span><h3>${esc(latestH.title)}</h3><p>${esc(latestH.chapterTitle)} · 第 ${latestH.page+1} 页</p><div class="continue-progress"><div class="continue-bar"><span></span></div><small>${pct}%</small></div></div><button class="button primary" data-book="${esc(latestId)}"><span>继续阅读</span>${icon('arrow')}</button></div>`;
+    const continueBar = $('continueSection').querySelector('.continue-bar>span');
+    if (continueBar) continueBar.style.width = `${pct}%`;
+  } else {
+    $('continueSection').innerHTML = '';
+  }
   setupCovers();
 }
 function setupCovers() {
@@ -317,7 +352,19 @@ function setupCovers() {
 }
 function renderHistory() {
   const list = Object.entries(state.history).sort((a,b)=>b[1].time-a[1].time);
-  $('historyList').innerHTML = list.length ? list.map(([id,h]) => `<article class="history-row"><div><h3>${esc(h.title)}</h3><p>${esc(h.chapterTitle)} · 第 ${h.page+1} 页 · 已读 ${h.percent||0}%</p><small>${dateLabel(h.time)}${findBook(id)?'':' · 目录尚未连接'}</small></div><button class="button outline" data-resume="${esc(id)}">${findBook(id)?'继续阅读':'连接目录'}</button><button class="icon-button" data-forget="${esc(id)}" aria-label="移除 ${esc(h.title)} 的阅读记录">${icon('trash')}</button></article>`).join('') : '<div class="empty-state"><div class="empty-icon">'+icon('history')+'</div><h3>还没有阅读足迹</h3><p>翻开一本漫画，漫匣会为你记住这一页。</p></div>';
+  $('historyList').innerHTML = list.length ? list.map(([id,h]) => {
+    const connected = !!findBook(id);
+    const pct = Math.min(100, Math.round(h.percent || 0));
+    const thumb = connected
+      ? `<div class="history-thumb"><img data-cover="${esc(id)}" alt="${esc(h.title)} 封面" loading="lazy"></div>`
+      : `<div class="history-thumb" aria-hidden="true">${icon('book')}</div>`;
+    return `<article class="history-row" data-history-id="${esc(id)}">${thumb}<div class="history-info"><h3>${esc(h.title)}</h3><p>${esc(h.chapterTitle)} · 第 ${h.page+1} 页</p><div class="history-sub"><div class="history-bar"><span></span></div><small>已读 ${pct}% · ${dateLabel(h.time)}${connected?'':' · 目录尚未连接'}</small></div></div><div class="history-actions"><button class="button outline small" data-resume="${esc(id)}">${connected?'继续阅读':'连接目录'}</button><button class="icon-button" data-forget="${esc(id)}" aria-label="移除 ${esc(h.title)} 的阅读记录">${icon('trash')}</button></div></article>`;
+  }).join('') : '<div class="empty-state"><div class="empty-icon">'+icon('history')+'</div><h3>还没有阅读足迹</h3><p>翻开一本漫画，漫匣会为你记住这一页。</p></div>';
+  for (const bar of $('historyList').querySelectorAll('.history-bar>span')) {
+    const id = bar.closest('[data-history-id]')?.dataset.historyId;
+    bar.style.width = `${Math.min(100, Math.round(state.history[id]?.percent || 0))}%`;
+  }
+  setupCovers();
 }
 function switchView(view) {
   activeView = view;
@@ -602,6 +649,15 @@ function loadDemo(notify=true){
   if(notify)toast('已添加原创示例页，可以试试双页、卷轴和下一话。');
 }
 $('demoButton').onclick=()=>loadDemo();
+if($('emptyDemoButton'))$('emptyDemoButton').onclick=()=>loadDemo();
+if($('themeToggle'))$('themeToggle').onclick=()=>{
+  state.settings.theme = resolvedTheme() === 'dark' ? 'light' : 'dark';
+  applyTheme(); save();
+};
+window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change',()=>{
+  if((state.settings.theme||'auto')==='auto')applyTheme();
+});
+applyTheme();
 $('syncButton').onclick=()=>showSyncDialog();
 $('syncNow').onclick=()=>cloudSync.sync();
 $('syncSource').onchange=event=>{syncSourceId=event.target.value;updateSyncSourceForm();};

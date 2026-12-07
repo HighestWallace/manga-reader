@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#f6f5f0">
+  <meta name="theme-color" content="#f5f3ee">
   <meta name="description" content="你的本地漫画书架。免上传，支持嵌套文件夹、SMB 挂载目录、双页阅读与 iPad 触控。">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
   <title>漫匣 · 本地漫画阅读器</title>
@@ -19,54 +19,316 @@
   <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v6l4 2"/></symbol>
   <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/></symbol>
-  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
-  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
-  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3h.01"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.2 9.2a3 3 0 1 1 3.8 2.8c-.9.4-1 .9-1 2m0 3h.01"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="10" cy="18" r="2.2" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.2 8.7 3.8 3.8 0 0 0 7 18Z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M2 12h2.5M19.5 12H22M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a6.8 6.8 0 0 0 11 11Z"/></symbol>
+  <symbol id="i-book-open" viewBox="0 0 24 24"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11a3 3 0 0 1 3 3v14a2 2 0 0 0-2-2H4.5A2.5 2.5 0 0 1 2 15.5v-10ZM22 5.5A2.5 2.5 0 0 0 19.5 3H13a3 3 0 0 0-3 3v14a2 2 0 0 1 2-2h7.5a2.5 2.5 0 0 0 2.5-2.5v-10Z"/></symbol>
 </defs></svg>
+
 <div id="appShell" class="app-shell">
-  <main class="main">
-    <header class="topbar">
-      <a class="compact-brand" href="#library" aria-label="漫匣首页">漫匣</a>
+  <header class="topbar-wrap">
+    <div class="topbar">
+      <a class="compact-brand" href="#library" aria-label="漫匣首页">
+        <span class="brand-badge" aria-hidden="true"><svg><use href="#i-book"/></svg></span>
+        <span class="brand-text"><strong>漫匣</strong><small>MANXIA</small></span>
+      </a>
       <nav class="app-nav" aria-label="主导航">
-        <button class="active" data-view="library">书架 <span id="navBookCount">0</span></button>
-        <button data-view="history">阅读记录</button>
-        <button id="navConnections">SMB 连接</button>
-        <button id="helpButton">使用指南</button>
-        <button id="syncButton">跨设备同步 <small id="syncStatus">连接中</small></button>
+        <button class="active" data-view="library">
+          <svg aria-hidden="true"><use href="#i-book"/></svg>
+          <span>书架</span>
+          <span class="nav-count" id="navBookCount">0</span>
+        </button>
+        <button data-view="history">
+          <svg aria-hidden="true"><use href="#i-history"/></svg>
+          <span>阅读记录</span>
+        </button>
+        <button id="navConnections">
+          <svg aria-hidden="true"><use href="#i-server"/></svg>
+          <span>SMB 连接</span>
+        </button>
+        <button id="helpButton">
+          <svg aria-hidden="true"><use href="#i-help"/></svg>
+          <span>使用指南</span>
+        </button>
+        <button id="syncButton" class="sync-nav-btn" data-phase="connecting">
+          <span class="sync-dot" aria-hidden="true"></span>
+          <span>同步</span>
+          <small id="syncStatus">连接中</small>
+        </button>
       </nav>
-      <label class="search-box"><svg><use href="#i-search"/></svg><input id="search" type="search" placeholder="搜索漫画" aria-label="搜索漫画"></label>
-      <button class="button primary small" data-import>添加文件夹</button>
-    </header>
-    <section id="libraryView">
-      <div class="shelf-heading"><div><h2>漫画 <span id="bookCount">00</span></h2><p id="shelfDescription">选择漫画总目录或单本漫画文件夹</p></div><div class="shelf-tools"><button class="text-button" id="demoButton">试读示例 <svg><use href="#i-arrow"/></svg></button><label class="sort-control"><span class="sr-only">书架排序</span><select id="sort"><option value="recent">最近阅读</option><option value="name">名称排序</option></select></label></div></div>
+      <div class="topbar-actions">
+        <label class="search-box">
+          <svg aria-hidden="true"><use href="#i-search"/></svg>
+          <input id="search" type="search" placeholder="搜索书架漫画…" aria-label="搜索漫画">
+        </label>
+        <button class="icon-button theme-toggle" id="themeToggle" type="button" aria-label="切换深浅色主题" title="切换深浅色主题">
+          <svg class="icon-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+          <svg class="icon-moon" aria-hidden="true"><use href="#i-moon"/></svg>
+        </button>
+        <button class="button primary small add-folder-btn" data-import>
+          <svg aria-hidden="true"><use href="#i-plus"/></svg>
+          <span>添加文件夹</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main">
+    <section id="libraryView" class="view-section">
+      <div class="shelf-heading">
+        <div class="shelf-title-group">
+          <div class="shelf-title-row">
+            <h2>我的书架</h2>
+            <span id="bookCount" class="count-pill">00</span>
+          </div>
+          <p id="shelfDescription">选择漫画总目录或单本漫画文件夹</p>
+        </div>
+        <div class="shelf-tools">
+          <button class="button ghost small" id="demoButton">
+            <span>试读示例</span>
+            <svg aria-hidden="true"><use href="#i-arrow"/></svg>
+          </button>
+          <label class="sort-control">
+            <span class="sr-only">书架排序</span>
+            <select id="sort">
+              <option value="recent">最近阅读</option>
+              <option value="name">名称排序</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
       <div id="sourceList" class="source-list"></div>
       <div id="continueSection" hidden></div>
       <div id="bookGrid" class="book-grid"></div>
-      <div id="emptyState" class="empty-state"><h3>尚未添加漫画</h3><p>选择漫画总目录或单本漫画文件夹<br>章节和嵌套子文件夹，会自动整理好。</p><button class="button outline" data-import><svg><use href="#i-plus"/></svg>添加第一本漫画</button><button class="text-button" id="fallbackButton">iPad / 兼容目录选择</button></div>
+
+      <div id="emptyState" class="empty-state">
+        <div class="empty-visual" aria-hidden="true">
+          <div class="empty-card empty-card-back"></div>
+          <div class="empty-card empty-card-front"><svg><use href="#i-book"/></svg></div>
+        </div>
+        <h3>书架还是空的</h3>
+        <p>选择本地漫画总目录、单本文件夹或已挂载的 SMB 共享盘。<br>嵌套目录与章节编号会自动整理，图片始终只在本地读取。</p>
+        <div class="empty-actions">
+          <button class="button primary" data-import>
+            <svg aria-hidden="true"><use href="#i-plus"/></svg>
+            <span>添加第一本漫画</span>
+          </button>
+          <button class="button outline" id="emptyDemoButton">试读原创示例</button>
+        </div>
+        <button class="text-button" id="fallbackButton">iPad / 兼容目录选择</button>
+        <div class="empty-features" aria-hidden="true">
+          <span><svg><use href="#i-shield"/></svg>本地直读 · 免上传</span>
+          <span><svg><use href="#i-book"/></svg>双页 / 单页 / 卷轴</span>
+          <span><svg><use href="#i-server"/></svg>SMB 挂载 &amp; 跨设备同步</span>
+        </div>
+      </div>
     </section>
-    <section id="historyView" hidden><div class="page-heading"><h1>阅读记录</h1><p>记录保存在当前浏览器</p></div><div id="historyList" class="history-list"></div></section>
+
+    <section id="historyView" class="view-section" hidden>
+      <div class="page-heading">
+        <span class="eyebrow">READING LOG</span>
+        <h1>阅读记录</h1>
+        <p>记录保存在当前浏览器，绑定同步书库后可在多设备间自动接续。</p>
+      </div>
+      <div id="historyList" class="history-list"></div>
+    </section>
   </main>
 </div>
+
 <input type="file" id="folderInput" class="sr-only" webkitdirectory="" directory="" tabindex="-1" aria-label="选择漫画文件夹">
 <input type="file" id="imageInput" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp" multiple hidden>
-<dialog id="smbDialog" class="dialog"><form method="dialog" class="dialog-head"><div><span class="eyebrow">YOUR NETWORK SHELF</span><h2>连接 SMB 书库</h2></div><button class="icon-button" aria-label="关闭 SMB 窗口"><svg><use href="#i-close"/></svg></button></form><div class="dialog-body"><p class="muted">在系统中连接共享文件夹，然后授权漫匣读取。<br>图片始终在你的设备与 SMB 服务器之间读取。</p><label class="field-label" for="smbAddress">SMB 共享地址</label><input id="smbAddress" type="text" placeholder="smb://192.168.1.10/Comics" autocomplete="off" spellcheck="false"><p id="smbError" class="field-error" role="alert"></p><div class="smb-actions"><button class="button primary" id="saveSmb">保存地址</button><a class="button outline" id="openSmb" href="#">在系统中连接 ↗</a><button class="icon-button" id="copySmb" aria-label="复制 SMB 地址"><svg><use href="#i-copy"/></svg></button></div><div class="steps"><div><span>01</span><p><strong>先在系统里连接</strong><br>iPad：文件 → 浏览 → ··· → 连接服务器。<br>Mac：访达 → 前往 → 连接服务器（⌘K）。<br>Windows：资源管理器中打开 \\服务器\共享名。</p></div><div><span>02</span><p><strong>再选择已挂载的漫画目录</strong><br>点击下方按钮，在文件选择器中找到共享目录。</p></div><button class="button primary full-width" id="pickSmb"><svg><use href="#i-folder"/></svg>选择已挂载的 SMB 文件夹</button><button class="text-button" id="pickSmbFallback">iPad / 兼容目录选择</button></div><div class="dialog-section-title"><h3>本机连接历史</h3><small>只保存地址，不保存账号密码</small></div><div id="smbHistory"></div></div></dialog>
-<dialog id="helpDialog" class="dialog"><form method="dialog" class="dialog-head"><div><span class="eyebrow">A QUIETER WAY TO READ</span><h2>开始你的阅读时光</h2></div><button class="icon-button" aria-label="关闭指南"><svg><use href="#i-close"/></svg></button></form><div class="dialog-body help-body"><h3>01 / 整个漫画库，一次选择</h3><p>支持“书库 → 漫画名 → 章节 → 图片”，也支持直接选择“漫画名 → 章节 → 图片”。数字自然排序会把第 2 话放在第 10 话之前。书架的目录卡片可切换“自动 / 单本 / 多本”，修正识别方式。</p><h3>02 / 在 iPad 上慢慢读</h3><p>通过“文件”App 挂载 SMB，然后使用兼容目录选择。双页模式可左右滑动翻页；点击阅读区域中央可收起工具栏。竖屏可使用单页模式或连续下滑的卷轴模式，横屏适合双页。</p><p>部分 iPadOS / 浏览器不提供完整的文件夹选择，可使用下方“选择多张图片”读当前章节。此入口无法自动识别图片原来的嵌套目录。选取器可能显示“上传”，漫匣只在本地读取文件，并不会提交上传。</p><button class="button outline" id="pickImages"><svg><use href="#i-plus"/></svg>选择多张图片（兼容入口）</button><h3>03 / 下一次，从这一页开始</h3><p>进度、阅读设置、SMB 地址保存在这台设备的当前浏览器。每次打开网页时，会自动检查并恢复仍有读取权限的目录；需要浏览器确认时，点击目录旁的“确认访问”。Safari 可能需要重新选择同一目录。请保持目录名称和结构一致；清除网站数据会删除本地记录，不会删除漫画文件。</p><h3>04 / 阅读快捷键</h3><p>← / → 翻页 · 空格下一页 · Esc 收起章节或退出阅读。阅读方向可切换，封面可独立显示。下一话只会进入当前漫画的下一章节。</p><h3>05 / 关于本地与隐私</h3><p>漫画图片始终从本机读取。开启跨设备同步后，目录标识、漫画相对路径、章节与页码记录会保存到当前 ChatGPT 账号；同账号绑定同一书库的设备可以共享进度。本地目录授权仍由各设备分别管理。</p></div></dialog>
-<dialog id="syncDialog" class="dialog"><form method="dialog" class="dialog-head"><h2>跨设备同步</h2><button class="icon-button" aria-label="关闭同步设置"><svg><use href="#i-close"/></svg></button></form><div class="dialog-body"><p id="syncMessage" class="muted">使用同一个 ChatGPT 账号同步章节和页码。</p><a id="syncSignIn" class="button primary" href="/signin-with-chatgpt?return_to=/" target="_top" hidden>登录 ChatGPT</a><p class="sync-note">只同步目录标识、相对路径和阅读记录。漫画图片、SMB 账号密码仍留在本机。</p><label class="field-label" for="syncSource">这台设备的文件夹</label><select id="syncSource" class="full-width"></select><p id="syncBoundInfo" class="muted"></p><label class="field-label" for="syncAddress">这个文件夹的完整 SMB 地址</label><input id="syncAddress" type="text" placeholder="smb://nas/Comics/漫画名" autocomplete="off" spellcheck="false"><p class="sync-note">两台设备应选择相同层级的文件夹。自动匹配会核对 SMB 地址和文件夹名；每台设备仍需单独允许目录访问。</p><label class="field-label" for="syncTarget">绑定到哪个书库</label><select id="syncTarget" class="full-width"><option value="">按 SMB 地址自动匹配 / 新建</option></select><p class="sync-note">IP、域名或挂载名称不同，但实际是同一个目录时，手动选择已有书库。</p><p id="syncError" class="field-error" role="alert"></p><div class="smb-actions"><button id="bindSync" class="button primary">绑定并同步</button><button id="syncNow" class="button outline">立即同步</button><button id="unbindSync" class="text-button" hidden>解除本机绑定</button></div><p class="sync-note">默认使用较新的阅读记录。断网时先记在本机；网络恢复或再次打开页面后自动同步。每约 20 秒检查其他设备的新位置，正在阅读时不会突然跳页，退出阅读后再应用。</p></div></dialog>
+
+<dialog id="smbDialog" class="dialog">
+  <form method="dialog" class="dialog-head">
+    <div>
+      <span class="eyebrow">YOUR NETWORK SHELF</span>
+      <h2>连接 SMB 书库</h2>
+    </div>
+    <button class="icon-button" aria-label="关闭 SMB 窗口"><svg><use href="#i-close"/></svg></button>
+  </form>
+  <div class="dialog-body">
+    <p class="muted">在系统中连接共享文件夹，然后授权漫匣读取。<br>图片始终在你的设备与 SMB 服务器之间读取。</p>
+    <label class="field-label" for="smbAddress">SMB 共享地址</label>
+    <input id="smbAddress" type="text" placeholder="smb://192.168.1.10/Comics" autocomplete="off" spellcheck="false">
+    <p id="smbError" class="field-error" role="alert"></p>
+    <div class="smb-actions">
+      <button class="button primary" id="saveSmb">保存地址</button>
+      <a class="button outline" id="openSmb" href="#">在系统中连接 ↗</a>
+      <button class="icon-button" id="copySmb" aria-label="复制 SMB 地址" title="复制地址"><svg><use href="#i-copy"/></svg></button>
+    </div>
+    <div class="steps">
+      <div class="step-item">
+        <span class="step-num">01</span>
+        <p><strong>先在系统里连接</strong><br>iPad：文件 → 浏览 → ··· → 连接服务器。<br>Mac：访达 → 前往 → 连接服务器（⌘K）。<br>Windows：资源管理器中打开 \\服务器\共享名。</p>
+      </div>
+      <div class="step-item">
+        <span class="step-num">02</span>
+        <p><strong>再选择已挂载的漫画目录</strong><br>点击下方按钮，在文件选择器中找到共享目录。</p>
+      </div>
+      <button class="button primary full-width" id="pickSmb"><svg><use href="#i-folder"/></svg>选择已挂载的 SMB 文件夹</button>
+      <button class="text-button" id="pickSmbFallback">iPad / 兼容目录选择</button>
+    </div>
+    <div class="dialog-section-title">
+      <h3>本机连接历史</h3>
+      <small>只保存地址，不保存账号密码</small>
+    </div>
+    <div id="smbHistory"></div>
+  </div>
+</dialog>
+
+<dialog id="helpDialog" class="dialog">
+  <form method="dialog" class="dialog-head">
+    <div>
+      <span class="eyebrow">A QUIETER WAY TO READ</span>
+      <h2>开始你的阅读时光</h2>
+    </div>
+    <button class="icon-button" aria-label="关闭指南"><svg><use href="#i-close"/></svg></button>
+  </form>
+  <div class="dialog-body help-body">
+    <div class="help-card">
+      <h3>01 / 整个漫画库，一次选择</h3>
+      <p>支持“书库 → 漫画名 → 章节 → 图片”，也支持直接选择“漫画名 → 章节 → 图片”。数字自然排序会把第 2 话放在第 10 话之前。书架的目录卡片可切换“自动 / 单本 / 多本”，修正识别方式。</p>
+    </div>
+    <div class="help-card">
+      <h3>02 / 在 iPad 上慢慢读</h3>
+      <p>通过“文件”App 挂载 SMB，然后使用兼容目录选择。双页模式可左右滑动翻页；点击阅读区域中央可收起工具栏。竖屏可使用单页模式或连续下滑的卷轴模式，横屏适合双页。</p>
+      <p>部分 iPadOS / 浏览器不提供完整的文件夹选择，可使用下方“选择多张图片”读当前章节。此入口无法自动识别图片原来的嵌套目录。选取器可能显示“上传”，漫匣只在本地读取文件，并不会提交上传。</p>
+      <button class="button outline small" id="pickImages"><svg><use href="#i-plus"/></svg>选择多张图片（兼容入口）</button>
+    </div>
+    <div class="help-card">
+      <h3>03 / 下一次，从这一页开始</h3>
+      <p>进度、阅读设置、SMB 地址保存在这台设备的当前浏览器。每次打开网页时，会自动检查并恢复仍有读取权限的目录；需要浏览器确认时，点击目录旁的“确认访问”。Safari 可能需要重新选择同一目录。请保持目录名称和结构一致；清除网站数据会删除本地记录，不会删除漫画文件。</p>
+    </div>
+    <div class="help-card">
+      <h3>04 / 阅读快捷键</h3>
+      <p>← / → 翻页 · 空格下一页 · Esc 收起章节或退出阅读。阅读方向可切换，封面可独立显示。下一话只会进入当前漫画的下一章节。</p>
+    </div>
+    <div class="help-card">
+      <h3>05 / 关于本地与隐私</h3>
+      <p>漫画图片始终从本机读取。开启跨设备同步后，目录标识、漫画相对路径、章节与页码记录会保存到当前 ChatGPT 账号；同账号绑定同一书库的设备可以共享进度。本地目录授权仍由各设备分别管理。</p>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="syncDialog" class="dialog">
+  <form method="dialog" class="dialog-head">
+    <div>
+      <span class="eyebrow">CLOUD PROGRESS</span>
+      <h2>跨设备同步</h2>
+    </div>
+    <button class="icon-button" aria-label="关闭同步设置"><svg><use href="#i-close"/></svg></button>
+  </form>
+  <div class="dialog-body">
+    <p id="syncMessage" class="muted">使用同一个 ChatGPT 账号同步章节和页码。</p>
+    <a id="syncSignIn" class="button primary" href="/signin-with-chatgpt?return_to=/" target="_top" hidden>登录 ChatGPT</a>
+    <p class="sync-note">只同步目录标识、相对路径和阅读记录。漫画图片、SMB 账号密码仍留在本机。</p>
+    <label class="field-label" for="syncSource">这台设备的文件夹</label>
+    <select id="syncSource" class="full-width"></select>
+    <p id="syncBoundInfo" class="muted"></p>
+    <label class="field-label" for="syncAddress">这个文件夹的完整 SMB 地址</label>
+    <input id="syncAddress" type="text" placeholder="smb://nas/Comics/漫画名" autocomplete="off" spellcheck="false">
+    <p class="sync-note">两台设备应选择相同层级的文件夹。自动匹配会核对 SMB 地址和文件夹名；每台设备仍需单独允许目录访问。</p>
+    <label class="field-label" for="syncTarget">绑定到哪个书库</label>
+    <select id="syncTarget" class="full-width"><option value="">按 SMB 地址自动匹配 / 新建</option></select>
+    <p class="sync-note">IP、域名或挂载名称不同，但实际是同一个目录时，手动选择已有书库。</p>
+    <p id="syncError" class="field-error" role="alert"></p>
+    <div class="smb-actions">
+      <button id="bindSync" class="button primary">绑定并同步</button>
+      <button id="syncNow" class="button outline">立即同步</button>
+      <button id="unbindSync" class="text-button" hidden>解除本机绑定</button>
+    </div>
+    <p class="sync-note">默认使用较新的阅读记录。断网时先记在本机；网络恢复或再次打开页面后自动同步。每约 20 秒检查其他设备的新位置，正在阅读时不会突然跳页，退出阅读后再应用。</p>
+  </div>
+</dialog>
+
 <div id="reader" class="reader" hidden>
-  <header class="reader-toolbar"><button class="icon-button" id="closeReader" aria-label="返回书架"><svg class="flip"><use href="#i-arrow"/></svg></button><div class="reader-title"><strong id="readerBookTitle"></strong><small id="readerChapterTitle"></small></div><button class="button reader-chapter-button" id="toggleChapters"><svg><use href="#i-grid"/></svg>章节</button><div class="mode-switch" role="group" aria-label="阅读模式"><button data-mode="spread" aria-pressed="false">双页</button><button data-mode="single" aria-pressed="false">单页</button><button data-mode="scroll" aria-pressed="false">下滑</button></div><button class="icon-button" id="readerSettingsButton" aria-label="阅读设置"><svg><use href="#i-help"/></svg></button><button class="icon-button fullscreen-button" id="fullscreenButton" aria-label="切换全屏"><svg><use href="#i-expand"/></svg></button></header>
-  <div id="readerSettings" class="reader-settings" hidden><label>翻页方向<select id="readingDirection"><option value="rtl">日漫 · 从右到左</option><option value="ltr">从左到右</option></select></label><label><input id="coverAlone" type="checkbox">封面单独显示</label><label>卷轴宽度<input id="readerWidth" type="range" min="50" max="100" value="85" aria-label="卷轴宽度"></label><p>左右滑动翻页 · 点按中央隐藏工具栏<br>阅读位置与设置自动保存在此浏览器</p></div>
-  <aside id="chapterPanel" class="chapter-panel" hidden><div><h3>章节目录</h3><button class="icon-button" id="closeChapters" aria-label="关闭章节目录"><svg><use href="#i-close"/></svg></button></div><div id="chapterList"></div></aside>
-  <div id="readerViewport" class="reader-viewport" tabindex="0" aria-label="漫画阅读区"><div id="pageStage" class="page-stage"></div><div id="chapterEnd" class="chapter-end" hidden><span>这一话，读完了。</span><button class="button primary" id="endNextChapter">继续下一话 <svg><use href="#i-arrow"/></svg></button></div></div>
-  <button class="page-arrow page-arrow-left" id="leftPage" aria-label="向左翻页"><svg class="flip"><use href="#i-chevron"/></svg></button><button class="page-arrow page-arrow-right" id="rightPage" aria-label="向右翻页"><svg><use href="#i-chevron"/></svg></button>
-  <footer class="reader-bottom"><button class="button" id="prevChapter">上一话</button><div class="page-progress"><label for="pageRange" id="pageCounter">第 1 / 1 页</label><input type="range" id="pageRange" min="1" max="1" value="1" aria-label="阅读页码"></div><button class="button" id="nextChapter">下一话 <svg><use href="#i-arrow"/></svg></button></footer>
+  <header class="reader-toolbar">
+    <button class="icon-button" id="closeReader" aria-label="返回书架" title="返回书架 (Esc)">
+      <svg class="flip"><use href="#i-arrow"/></svg>
+    </button>
+    <div class="reader-title">
+      <strong id="readerBookTitle"></strong>
+      <small id="readerChapterTitle"></small>
+    </div>
+    <button class="button reader-chapter-button" id="toggleChapters">
+      <svg aria-hidden="true"><use href="#i-grid"/></svg>
+      <span>章节</span>
+    </button>
+    <div class="mode-switch" role="group" aria-label="阅读模式">
+      <button data-mode="spread" aria-pressed="false">双页</button>
+      <button data-mode="single" aria-pressed="false">单页</button>
+      <button data-mode="scroll" aria-pressed="false">下滑</button>
+    </div>
+    <button class="icon-button" id="readerSettingsButton" aria-label="阅读设置" title="阅读设置">
+      <svg><use href="#i-sliders"/></svg>
+    </button>
+    <button class="icon-button fullscreen-button" id="fullscreenButton" aria-label="切换全屏" title="切换全屏">
+      <svg><use href="#i-expand"/></svg>
+    </button>
+  </header>
+
+  <div id="readerSettings" class="reader-settings" hidden>
+    <div class="settings-title">阅读偏好</div>
+    <label>
+      <span>翻页方向</span>
+      <select id="readingDirection">
+        <option value="rtl">日漫 · 从右到左</option>
+        <option value="ltr">从左到右</option>
+      </select>
+    </label>
+    <label class="checkbox-row">
+      <span>封面单独显示</span>
+      <input id="coverAlone" type="checkbox">
+    </label>
+    <label>
+      <span>卷轴宽度</span>
+      <input id="readerWidth" type="range" min="50" max="100" value="85" aria-label="卷轴宽度">
+    </label>
+    <p>左右滑动翻页 · 点按中央隐藏工具栏<br>快捷键：← / → 翻页 · Space 下一页 · Esc 退出</p>
+  </div>
+
+  <aside id="chapterPanel" class="chapter-panel" hidden>
+    <div class="chapter-panel-head">
+      <h3>章节目录</h3>
+      <button class="icon-button" id="closeChapters" aria-label="关闭章节目录"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div id="chapterList"></div>
+  </aside>
+
+  <div id="readerViewport" class="reader-viewport" tabindex="0" aria-label="漫画阅读区">
+    <div id="pageStage" class="page-stage"></div>
+    <div id="chapterEnd" class="chapter-end" hidden>
+      <span>这一话，读完了。</span>
+      <button class="button primary" id="endNextChapter">继续下一话 <svg><use href="#i-arrow"/></svg></button>
+    </div>
+  </div>
+
+  <button class="page-arrow page-arrow-left" id="leftPage" aria-label="向左翻页"><svg class="flip"><use href="#i-chevron"/></svg></button>
+  <button class="page-arrow page-arrow-right" id="rightPage" aria-label="向右翻页"><svg><use href="#i-chevron"/></svg></button>
+
+  <footer class="reader-bottom">
+    <button class="button" id="prevChapter">上一话</button>
+    <div class="page-progress">
+      <label for="pageRange" id="pageCounter">第 1 / 1 页</label>
+      <input type="range" id="pageRange" min="1" max="1" value="1" aria-label="阅读页码">
+    </div>
+    <button class="button" id="nextChapter"><span>下一话</span> <svg><use href="#i-arrow"/></svg></button>
+  </footer>
+
   <button id="showControls" class="show-controls" aria-label="显示阅读工具栏" hidden>显示工具栏</button>
 </div>
+
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <noscript><p>请启用 JavaScript 后使用本地漫画阅读器。漫画文件无需上传。</p></noscript>
 </body>

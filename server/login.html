@@ -1,3 +1,42 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><title>登录漫匣</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/login.css"><script type="module" src="/login.js"></script></head>
-<body><main><h1>漫匣</h1><p>使用你的私有访问链接，或输入访问密钥。</p><form id="accessForm"><label for="accessKey">访问密钥</label><input id="accessKey" type="password" autocomplete="current-password" required><button id="accessButton" type="submit">进入书库</button><p id="accessError" role="alert"></p></form><small>多设备使用同一个密钥共享阅读进度。漫画文件始终在本地读取。</small></main></body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>登录漫匣 · 本地漫画阅读器</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/login.css">
+  <script type="module" src="/login.js"></script>
+</head>
+<body>
+  <main class="login-card">
+    <div class="login-brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 5v15M12 5C8 2 3 4 3 4v15s5-2 9 1c4-3 9-1 9-1V4s-5-2-9 1Z"/></svg>
+      </div>
+      <div>
+        <span class="eyebrow">MANXIA · PRIVATE SHELF</span>
+        <h1>漫匣</h1>
+      </div>
+    </div>
+
+    <p class="subtitle">使用你的私有访问链接，或输入访问密钥进入书库。</p>
+
+    <form id="accessForm" class="login-form">
+      <label for="accessKey">访问密钥</label>
+      <div class="input-wrap">
+        <input id="accessKey" type="password" placeholder="输入私有访问密钥" autocomplete="current-password" required>
+        <button id="toggleKey" type="button" class="toggle-key" aria-label="显示访问密钥" aria-pressed="false">显示</button>
+      </div>
+      <p id="accessError" class="error-msg" role="alert"></p>
+      <button id="accessButton" class="submit-btn" type="submit">进入书库</button>
+    </form>
+
+    <footer class="login-note">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/></svg>
+      <small>多设备使用同一个密钥共享阅读进度。漫画文件始终在本地读取，不经过服务器。</small>
+    </footer>
+  </main>
+</body>
+</html>
