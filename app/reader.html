@@ -135,6 +135,25 @@
       </div>
     </section>
 
+    <section id="seriesView" class="view-section" hidden>
+      <div class="series-topbar">
+        <button class="button ghost small" id="backToLibrary">
+          <svg class="flip" aria-hidden="true"><use href="#i-arrow"/></svg>
+          <span>返回书架</span>
+        </button>
+        <span class="series-crumb" id="seriesCrumb"></span>
+      </div>
+      <div id="seriesHero" class="series-hero"></div>
+      <div class="volume-section-head">
+        <div class="shelf-title-row">
+          <h2>分册目录</h2>
+          <span id="volumeCount" class="count-pill">00</span>
+        </div>
+        <button class="button outline small" id="seriesOrderBtn" type="button">正序排列</button>
+      </div>
+      <div id="volumeList" class="volume-list"></div>
+    </section>
+
     <section id="historyView" class="view-section" hidden>
       <div class="page-heading">
         <span class="eyebrow">READING LOG</span>

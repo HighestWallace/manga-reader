@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildLibrary, isImage, normalizeSmb, progressFor, spreadIndices } from '../public/core.js';
+import { buildLibrary, groupSeries, isImage, normalizeSmb, progressFor, splitSeriesAndVolume, spreadIndices } from '../public/core.js';
 const files = paths => paths.map(path => ({path,getFile:async()=>new Blob()}));
 test('用户给定的两部漫画保持独立，章节与页码按数字排序', () => {
   const library=buildLibrary(files(['网球王子/10/10.jpg','网球王子/2/10.jpg','网球王子/2/2.jpg','网球王子/1/1.jpg','网球王子新/102/1.jpg','网球王子新/101/1.jpg']), '漫画库','root');
@@ -52,4 +52,30 @@ test('大型多本书库（25本/2500页）能快速整理并保持章节顺序'
   assert.equal(lib[1].title,'漫画2');
   assert.equal(lib[0].chapters[1].title,'第2话');
   assert.ok(performance.now()-t0<1500);
+});
+test('首页按漫画名合并同漫画下所有分册到二级目录，且不误合并不同漫画',()=>{
+  assert.deepEqual(splitSeriesAndVolume('海贼王 第01卷'), { seriesTitle:'海贼王', volumeLabel:'第01卷', explicit:true });
+  assert.deepEqual(splitSeriesAndVolume('灌篮高手 Vol.02'), { seriesTitle:'灌篮高手', volumeLabel:'Vol.02', explicit:true });
+  assert.deepEqual(splitSeriesAndVolume('进击的巨人 [10]'), { seriesTitle:'进击的巨人', volumeLabel:'10', explicit:true });
+  const books=[
+    ...buildLibrary(files([
+      '海贼王 第01卷/1.jpg','海贼王 第01卷/2.jpg',
+      '海贼王 第02卷/1.jpg','海贼王 第10卷/1.jpg',
+      '灌篮高手 01/1.jpg','灌篮高手 02/1.jpg',
+      'Mob Psycho 100/1.jpg',
+      '网球王子/1/1.jpg','网球王子新/1/1.jpg',
+    ]), '总书库', 'src1', 'multiple'),
+    ...buildLibrary(files(['1.jpg','2.jpg']), '海贼王 第03卷', 'src2', 'single'),
+  ];
+  const series=groupSeries(books);
+  assert.equal(series.length, 5);
+  const op=series.find(s=>s.title==='海贼王');
+  assert.equal(op.books.length, 4);
+  assert.deepEqual(op.items.map(i=>i.title), ['第01卷','第02卷','第03卷','第10卷']);
+  assert.equal(op.pageCount, 6);
+  const sd=series.find(s=>s.title==='灌篮高手');
+  assert.deepEqual(sd.items.map(i=>i.title), ['01','02']);
+  assert.ok(series.some(s=>s.title==='Mob Psycho 100'));
+  assert.ok(series.some(s=>s.title==='网球王子'));
+  assert.ok(series.some(s=>s.title==='网球王子新'));
 });

@@ -1,4 +1,4 @@
-import { buildLibrary, escapeHTML as esc, isImage, naturalSort, normalizeSmb, progressFor, spreadIndices } from './core.js';
+import { buildLibrary, escapeHTML as esc, groupSeries, isImage, naturalSort, normalizeSmb, progressFor, spreadIndices } from './core.js';
 import { restoreAuthorizedSources } from './permissions.js';
 import { createSyncClient, normalizeSyncName, progressFingerprint, syncKey } from './sync-client.js';
 
@@ -26,6 +26,8 @@ let dbPromise;
 let busy = false;
 let pendingSmb = '';
 let activeView = 'library';
+let activeSeriesId = null;
+let seriesReversed = false;
 let reader = null;
 let renderToken = 0;
 let scrollObserver;
@@ -89,6 +91,37 @@ async function dbDelete(id) {
 }
 function books() { return [...libraries.values()].flat(); }
 function findBook(id) { return books().find(b => b.id === id); }
+function seriesList() { return groupSeries(books()); }
+function findSeries(id) { return seriesList().find(s => s.id === id); }
+function adjacentSeriesBook(bookId, delta) {
+  const s = seriesList().find(item => item.books.some(b => b.id === bookId));
+  if (!s || s.books.length < 2) return null;
+  const idx = s.books.findIndex(b => b.id === bookId);
+  return s.books[idx + delta] || null;
+}
+function seriesProgress(series) {
+  let latestBook = null;
+  let latestHistory = null;
+  for (const b of series.books) {
+    const h = state.history[b.id];
+    if (h && (!latestHistory || h.time > latestHistory.time)) {
+      latestHistory = h;
+      latestBook = b;
+    }
+  }
+  if (!latestHistory || !latestBook) return { latestBook: null, latestHistory: null, percent: 0, time: 0 };
+  if (series.books.length === 1) {
+    return { latestBook, latestHistory, percent: Math.min(100, Math.round(latestHistory.percent || 0)), time: latestHistory.time || 0 };
+  }
+  let beforePages = 0;
+  for (const b of series.books) {
+    if (b.id === latestBook.id) break;
+    beforePages += b.pageCount;
+  }
+  const inBookPages = Math.round(((latestHistory.percent || 0) / 100) * latestBook.pageCount);
+  const percent = series.pageCount ? Math.min(100, Math.round(((beforePages + inBookPages) / series.pageCount) * 100)) : 0;
+  return { latestBook, latestHistory, percent, time: latestHistory.time || 0 };
+}
 function sourceFor(id) { return state.sources.find(s => s.id === id); }
 function dateLabel(time) { return new Date(time).toLocaleString('zh-CN', { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' }); }
 function displayAddress(address) { try { return decodeURI(address); } catch { return address; } }
@@ -351,23 +384,43 @@ function renderSourceRows() {
 
 function renderLibrary() {
   renderSourceRows();
-  const all = books();
+  const allSeries = seriesList();
   const query = $('search').value.trim().toLocaleLowerCase();
-  const filtered = all.filter(b => b.title.toLocaleLowerCase().includes(query));
-  filtered.sort((a,b) => $('sort').value === 'name' ? naturalSort(a.title,b.title) : (state.history[b.id]?.time||0)-(state.history[a.id]?.time||0) || naturalSort(a.title,b.title));
-  $('bookCount').textContent = String(all.length).padStart(2,'0');
-  $('navBookCount').textContent = all.length;
-  $('shelfDescription').textContent = all.length ? `共 ${all.length} 本漫画 · ${all.reduce((n,b)=>n+b.chapters.length,0)} 个章节` : state.sources.length ? '打开网页时自动恢复已授权的目录；需要确认的目录会显示在下方。' : '选择漫画总目录或单本漫画文件夹';
-  $('emptyState').hidden = all.length > 0 || !!query;
-  $('bookGrid').innerHTML = filtered.map(book => {
-    const h = state.history[book.id];
-    const pct = Math.min(100, Math.round(h?.percent || 0));
-    return `<button class="book-card" data-book="${esc(book.id)}" aria-label="阅读 ${esc(book.title)}"><div class="book-cover"><img data-cover="${esc(book.id)}" alt="${esc(book.title)} 封面" loading="lazy"><span class="book-tag">${sourceFor(book.sourceId)?.demo?'示例':book.chapters.length+' 话'}</span>${h?`<span class="book-percent-pill">${pct}%</span><div class="book-progress"><span></span></div>`:''}</div><h3>${esc(book.title)}</h3><p>${h?`${esc(h.chapterTitle)} · 第 ${h.page+1} 页`:`${book.chapters.length} 话 · ${book.pageCount} 页`}</p></button>`;
+  const filtered = allSeries.filter(s =>
+    s.title.toLocaleLowerCase().includes(query) ||
+    s.books.some(b => b.title.toLocaleLowerCase().includes(query))
+  );
+  const progressMap = new Map(filtered.map(s => [s.id, seriesProgress(s)]));
+  filtered.sort((a, b) => $('sort').value === 'name'
+    ? naturalSort(a.title, b.title)
+    : (progressMap.get(b.id).time - progressMap.get(a.id).time) || naturalSort(a.title, b.title)
+  );
+  const totalItems = allSeries.reduce((n, s) => n + s.items.length, 0);
+  $('bookCount').textContent = String(allSeries.length).padStart(2, '0');
+  $('navBookCount').textContent = allSeries.length;
+  $('shelfDescription').textContent = allSeries.length
+    ? `共 ${allSeries.length} 部漫画 · ${totalItems} 个分册/章节`
+    : state.sources.length
+      ? '打开网页时自动恢复已授权的目录；需要确认的目录会显示在下方。'
+      : '选择漫画总目录或单本漫画文件夹';
+  $('emptyState').hidden = allSeries.length > 0 || !!query;
+  $('bookGrid').innerHTML = filtered.map(series => {
+    const info = progressMap.get(series.id);
+    const h = info.latestHistory;
+    const pct = info.percent;
+    const isDemo = series.books.every(b => sourceFor(b.sourceId)?.demo);
+    const unit = series.books.length > 1 && !series.hasSections ? '册' : '话';
+    const tagText = isDemo ? '示例' : `${series.items.length} ${unit}`;
+    const currentItem = h ? series.items.find(it => it.bookId === info.latestBook.id && it.chapterIndex === (h.chapterIndex ?? 0)) : null;
+    const subtitle = h
+      ? `${currentItem?.sectionTitle ? `${currentItem.sectionTitle} · ` : ''}${currentItem?.title || h.chapterTitle} · 第 ${h.page + 1} 页`
+      : `${series.items.length} ${unit} · ${series.pageCount} 页`;
+    return `<button class="book-card" data-series="${esc(series.id)}" aria-label="查看 ${esc(series.title)} 分册目录"><div class="book-cover"><img data-cover="${esc(series.coverBook.id)}" alt="${esc(series.title)} 封面" loading="lazy"><span class="book-tag">${esc(tagText)}</span>${h ? `<span class="book-percent-pill">${pct}%</span><div class="book-progress"><span></span></div>` : ''}</div><h3>${esc(series.title)}</h3><p>${esc(subtitle)}</p></button>`;
   }).join('') || (query ? '<p class="no-results">没有找到这本漫画，换个名字试试。</p>' : '');
   // CSP disallows inline styles: progress values are assigned as DOM properties.
   for (const bar of $('bookGrid').querySelectorAll('.book-progress>span')) {
-    const id = bar.closest('[data-book]').dataset.book;
-    bar.style.width = `${Math.min(100,state.history[id]?.percent || 0)}%`;
+    const sid = bar.closest('[data-series]')?.dataset.series;
+    bar.style.width = `${Math.min(100, progressMap.get(sid)?.percent || 0)}%`;
   }
   const latest = Object.entries(state.history).filter(([id]) => findBook(id)).sort((a,b)=>b[1].time-a[1].time)[0];
   $('continueSection').hidden = !latest || !!query;
@@ -379,6 +432,66 @@ function renderLibrary() {
     if (continueBar) continueBar.style.width = `${pct}%`;
   } else {
     $('continueSection').innerHTML = '';
+  }
+  if (activeView === 'series') renderSeries();
+  else setupCovers();
+}
+function openSeries(seriesId) {
+  activeSeriesId = seriesId;
+  seriesReversed = false;
+  switchView('series');
+}
+function renderSeries() {
+  const series = findSeries(activeSeriesId);
+  if (!series) {
+    activeSeriesId = null;
+    if (activeView === 'series') switchView('library');
+    return;
+  }
+  const info = seriesProgress(series);
+  const h = info.latestHistory;
+  const resumeBook = info.latestBook || series.books[0];
+  const unit = series.books.length > 1 && !series.hasSections ? '册' : '话';
+  const primarySource = sourceFor(series.coverBook.sourceId);
+  $('seriesCrumb').textContent = `书架 / ${series.title}`;
+  $('volumeCount').textContent = String(series.items.length).padStart(2, '0');
+  $('seriesOrderBtn').textContent = seriesReversed ? '倒序排列' : '正序排列';
+
+  const currentResumeItem = h
+    ? series.items.find(it => it.bookId === info.latestBook.id && it.chapterIndex === (h.chapterIndex ?? 0))
+    : null;
+  const progressText = h
+    ? `上次读到：${currentResumeItem?.sectionTitle ? `${currentResumeItem.sectionTitle} · ` : ''}${currentResumeItem?.title || h.chapterTitle} · 第 ${h.page + 1} 页`
+    : '尚未开始阅读';
+
+  $('seriesHero').innerHTML = `<div class="series-hero-cover"><img data-cover="${esc(series.coverBook.id)}" alt="${esc(series.title)} 封面"></div><div class="series-hero-info"><span class="eyebrow">MANGA SERIES</span><h1>${esc(series.title)}</h1><div class="series-stats"><span class="series-stat-pill">共 ${series.items.length} ${unit}</span><span class="series-stat-pill">${series.pageCount} 页</span>${series.books.length > 1 ? `<span class="series-stat-pill">已合并 ${series.books.length} 个分册目录</span>` : ''}</div><div class="series-hero-progress"><p>${esc(progressText)}</p><div class="continue-progress"><div class="continue-bar"><span></span></div><small>${info.percent}%</small></div></div><div class="series-hero-actions"><button class="button primary" data-book="${esc(resumeBook.id)}"><span>${h ? '继续阅读' : '开始阅读'}</span>${icon('arrow')}</button>${primarySource && !primarySource.demo ? `<button class="button outline" data-sync-source="${esc(primarySource.id)}">${primarySource.syncLibraryId ? `同步设置（${esc(primarySource.syncName || '已绑定')}）` : '绑定同步'}</button>` : ''}</div></div>`;
+  const heroBar = $('seriesHero').querySelector('.continue-bar>span');
+  if (heroBar) heroBar.style.width = `${info.percent}%`;
+
+  const orderedItems = seriesReversed ? [...series.items].reverse() : series.items;
+  const renderCard = item => {
+    const bh = state.history[item.bookId];
+    const isCurrent = !!(bh && bh.chapterPath?.normalize('NFC') === findBook(item.bookId)?.chapters[item.chapterIndex]?.path.normalize('NFC'));
+    return `<button class="volume-card${isCurrent ? ' is-current' : ''}" data-open-book="${esc(item.bookId)}" data-open-chapter="${item.chapterIndex}" aria-label="阅读 ${esc(item.title)}"><div class="volume-cover"><img data-cover-book="${esc(item.bookId)}" data-cover-chapter="${item.chapterIndex}" alt="${esc(item.title)} 封面" loading="lazy"><span class="volume-badge">${item.pageCount} 页</span>${isCurrent ? `<span class="volume-current-badge">读至第 ${bh.page + 1} 页</span>` : ''}</div><h3>${esc(item.title)}</h3><p>${isCurrent ? `上次阅读 · ${dateLabel(bh.time)}` : `${item.pageCount} 页`}</p></button>`;
+  };
+
+  if (series.hasSections) {
+    const sections = [];
+    const bySection = new Map();
+    for (const item of orderedItems) {
+      const sec = item.sectionTitle || series.title;
+      if (!bySection.has(sec)) {
+        const list = [];
+        bySection.set(sec, list);
+        sections.push([sec, list]);
+      }
+      bySection.get(sec).push(item);
+    }
+    $('volumeList').innerHTML = sections.map(([sec, items]) =>
+      `<div class="volume-group"><h3 class="volume-group-heading">${esc(sec)}（${items.length} 话）</h3><div class="volume-grid">${items.map(renderCard).join('')}</div></div>`
+    ).join('');
+  } else {
+    $('volumeList').innerHTML = `<div class="volume-grid">${orderedItems.map(renderCard).join('')}</div>`;
   }
   setupCovers();
 }
@@ -393,10 +506,13 @@ function setupCovers() {
     while (active < MAX_CONCURRENT && queue.length && token === coverToken) {
       const img = queue.shift();
       if (!img.isConnected) continue;
-      const b = findBook(img.dataset.cover);
-      if (!b || !b.chapters[0]?.pages[0]) continue;
+      const bookId = img.dataset.coverBook || img.dataset.cover;
+      const chapterIdx = img.dataset.coverChapter !== undefined ? Number(img.dataset.coverChapter) : 0;
+      const b = findBook(bookId);
+      const page = b?.chapters[chapterIdx]?.pages[0] || b?.chapters[0]?.pages[0];
+      if (!b || !page) continue;
       active++;
-      pageURL(b.chapters[0].pages[0], b.sourceId)
+      pageURL(page, b.sourceId)
         .then(url => {
           if (token !== coverToken || !img.isConnected) return;
           img.decoding = 'async';
@@ -424,7 +540,7 @@ function setupCovers() {
     }
     pump();
   }, { rootMargin: '80px' });
-  document.querySelectorAll('img[data-cover]').forEach(img => thumbnailObserver.observe(img));
+  document.querySelectorAll('img[data-cover],img[data-cover-book]').forEach(img => thumbnailObserver.observe(img));
 }
 function renderHistory() {
   const list = Object.entries(state.history).sort((a,b)=>b[1].time-a[1].time);
@@ -444,9 +560,15 @@ function renderHistory() {
 }
 function switchView(view) {
   activeView = view;
-  $('libraryView').hidden=view!=='library'; $('historyView').hidden=view!=='history';
-  document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));
-  if(view==='history') renderHistory();
+  $('libraryView').hidden = view !== 'library';
+  $('seriesView').hidden = view !== 'series';
+  $('historyView').hidden = view !== 'history';
+  document.querySelectorAll('[data-view]').forEach(el =>
+    el.classList.toggle('active', el.dataset.view === view || (view === 'series' && el.dataset.view === 'library'))
+  );
+  if (view === 'series') { renderSeries(); window.scrollTo({ top: 0 }); }
+  else if (view === 'history') renderHistory();
+  else setupCovers();
 }
 
 function recordSmb(address, connected=false) {
@@ -515,8 +637,10 @@ async function renderReader() {
   $('readerChapterTitle').textContent=`${c.title} · ${chapter+1} / ${book.chapters.length} 话`;
   document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===settings.mode)));
   $('readingDirection').value=settings.direction; $('coverAlone').checked=settings.coverAlone; $('readerWidth').value=settings.width;
-  $('pageRange').max=c.pages.length; $('prevChapter').disabled=chapter===0; $('nextChapter').disabled=chapter===book.chapters.length-1;
-  $('endNextChapter').disabled=chapter===book.chapters.length-1; $('endNextChapter').textContent=chapter===book.chapters.length-1?'已是最后一话':'继续下一话 →';
+  const hasPrev = chapter > 0 || !!adjacentSeriesBook(book.id, -1);
+  const hasNext = chapter < book.chapters.length - 1 || !!adjacentSeriesBook(book.id, 1);
+  $('pageRange').max=c.pages.length; $('prevChapter').disabled=!hasPrev; $('nextChapter').disabled=!hasNext;
+  $('endNextChapter').disabled=!hasNext; $('endNextChapter').textContent=!hasNext?'已是最后一话':'继续下一话 →';
   $('chapterList').innerHTML=book.chapters.map((ch,i)=>`<button data-chapter="${i}" class="${i===chapter?'active':''}"><span>${esc(ch.title)}</span><small>${ch.pages.length} 页</small></button>`).join('');
   const stage=$('pageStage'); stage.replaceChildren();
   stage.className=`page-stage ${settings.mode==='scroll'?'scroll':`paged ${settings.mode} ${settings.direction}`}`;
@@ -594,12 +718,22 @@ async function turn(delta) {
   const indices=state.settings.mode==='spread'?spreadIndices(reader.page,c.pages.length,state.settings.coverAlone):[reader.page];
   const next=delta>0?indices.at(-1)+1:indices[0]-1;
   if(next<0) return toast('已经是本话第一页。');
-  if(next>=c.pages.length) return toast(reader.chapter<reader.book.chapters.length-1?'本话已读完，点击“下一话”继续。':'已读到这本漫画的最后一页。');
+  if(next>=c.pages.length) return toast(reader.chapter<reader.book.chapters.length-1 || adjacentSeriesBook(reader.book.id, 1)?'本话已读完，点击“下一话”继续。':'已读到这本漫画的最后一页。');
   rememberPosition(); reader.page=next; reader.offset=0; await renderReader();
 }
 async function changeChapter(delta,absolute=false) {
   if(!reader)return;
   const next=absolute?delta:reader.chapter+delta;
+  if(!absolute && next>=reader.book.chapters.length){
+    const nextVol=adjacentSeriesBook(reader.book.id,1);
+    if(nextVol)return openBook(nextVol.id,0);
+    return;
+  }
+  if(!absolute && next<0){
+    const prevVol=adjacentSeriesBook(reader.book.id,-1);
+    if(prevVol)return openBook(prevVol.id,prevVol.chapters.length-1);
+    return;
+  }
   if(next<0 || next>=reader.book.chapters.length)return;
   rememberPosition();reader.chapter=next;reader.page=0;reader.offset=0; reader.restoring=true;
   $('chapterPanel').hidden=true; await renderReader();reader.restoring=false;rememberPosition();
@@ -654,6 +788,13 @@ document.addEventListener('click',async event=>{
   const target=event.target.closest('button,a'); if(!target)return;
   if(target.hasAttribute('data-import'))return chooseDirectory();
   if(target.dataset.view)return switchView(target.dataset.view);
+  if(target.dataset.series)return openSeries(target.dataset.series);
+  if(target.dataset.openBook){
+    const bookId=target.dataset.openBook, chIdx=+target.dataset.openChapter;
+    const h=state.history[bookId], b=findBook(bookId);
+    const sameChapter=h && b?.chapters[chIdx]?.path.normalize('NFC')===h.chapterPath?.normalize('NFC');
+    return openBook(bookId, sameChapter ? null : chIdx);
+  }
   if(target.dataset.book)return openBook(target.dataset.book);
   if(target.dataset.reconnect)return reconnect(target.dataset.reconnect);
   if(target.dataset.syncSource)return showSyncDialog(target.dataset.syncSource);
@@ -681,6 +822,9 @@ $('saveSmb').onclick=()=>{const address=validateSmb();if(address){recordSmb(addr
 $('openSmb').onclick=event=>{const address=validateSmb();if(!address){event.preventDefault();return;}recordSmb(address);event.currentTarget.href=address;};
 $('copySmb').onclick=async()=>{const address=validateSmb();if(!address)return;try{await navigator.clipboard.writeText(address);toast('SMB 地址已复制。');}catch{$('smbAddress').select();toast('请长按或使用复制快捷键复制选中的地址。');}};
 for(const [id,fallback] of [['pickSmb',false],['pickSmbFallback',true]])$(id).onclick=()=>{const address=validateSmb();if(!address)return;recordSmb(address);$('smbDialog').close();chooseDirectory({fallback,smb:address});};
+$('backToLibrary').onclick=()=>switchView('library');
+$('seriesOrderBtn').onclick=()=>{seriesReversed=!seriesReversed;renderSeries();};
+document.querySelector('.compact-brand')?.addEventListener('click',event=>{event.preventDefault();switchView('library');});
 $('search').oninput=()=>{if(activeView!=='library')switchView('library');renderLibrary();};
 $('sort').onchange=renderLibrary;
 $('closeReader').onclick=closeReader;
