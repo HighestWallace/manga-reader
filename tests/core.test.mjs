@@ -95,3 +95,31 @@ test('同一漫画目录下混有“漫画名_(1..10)”与纯“Vol.11”时合
   assert.equal(merged[0].title, '為什麼老師會在這裡!');
   assert.deepEqual(merged[0].items.map(i=>i.title), ['1','2','3','4','5','6','7','8','9','10','Vol.11']);
 });
+test('魔法少女小圆等“上/中/下”及带出版社后缀的分册合并为一本书并按上→中→下排序',()=>{
+  const root='[ハノカゲ][魔法少女小圆～The different story～][3完][东立][电子版]';
+  // 1. 纯 上/中/下
+  const bare=buildLibrary(files(['下/1.jpg','上/1.jpg','中/1.jpg']), root, 's1', 'auto');
+  assert.equal(bare.length, 1);
+  assert.deepEqual(bare[0].chapters.map(c=>c.title), ['上','中','下']);
+  // 2. 漫画名 + 上/中/下(完)
+  const named=buildLibrary(files([
+    '魔法少女小圆～The different story～下(完)/1.jpg',
+    '魔法少女小圆～The different story～上/1.jpg',
+    '魔法少女小圆～The different story～中/1.jpg',
+  ]), root, 's2', 'auto');
+  assert.equal(named.length, 1);
+  assert.equal(named[0].title, '魔法少女小圆～The different story～');
+  assert.deepEqual(named[0].chapters.map(c=>c.title), ['上','中','下(完)']);
+  // 3. 带共同前后缀标签，如 [ハノカゲ][魔法少女小圆][上][东立]
+  const tagged=buildLibrary(files([
+    '[ハノカゲ][魔法少女小圆][下][东立]/1.jpg',
+    '[ハノカゲ][魔法少女小圆][上][东立]/1.jpg',
+    '[ハノカゲ][魔法少女小圆][中][东立]/1.jpg',
+  ]), root, 's3', 'auto');
+  assert.equal(tagged.length, 1);
+  assert.deepEqual(tagged[0].chapters.map(c=>c.title), ['上','中','下']);
+  // 4. 无分隔符直接拼接 上/中/下
+  const tight=buildLibrary(files(['魔法少女小圆下/1.jpg','魔法少女小圆上/1.jpg','魔法少女小圆中/1.jpg']), root, 's4', 'auto');
+  assert.equal(tight.length, 1);
+  assert.deepEqual(tight[0].chapters.map(c=>c.title), ['上','中','下']);
+});

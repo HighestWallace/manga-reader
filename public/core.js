@@ -2,22 +2,59 @@ export const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity:
 export const isImage = name => /\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(name) && !name.split('/').some(p => p.startsWith('.'));
 export const naturalSort = (a, b) => collator.compare(a, b);
 export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export const chapterLike = name => /^(?:\d+|第\s*(?:\d+|[一二三四五六七八九十百千]+)\s*[卷册话集回部篇]|(?:ch(?:apter)?|vol(?:ume)?|ep(?:isode)?|part)\s*\.?\s*\d+|(?:卷|册|话|集)\s*(?:\d+|[一二三四五六七八九十百千]+)|(?:[上中下]册|番外篇?|外传|序章|终章)$)/i.test(String(name ?? '').trim());
+const END_TAG = '(?:[\\s._\\-—–]*[\\[【(（]?\\s*(?:完|END|FIN)\\s*[\\]】)）]?)?';
+const VOL_UNIT = '[卷巻册冊话話集回部篇編编]';
+const CJK_PART = '(?:[上中下](?:[卷巻册冊篇編编集部])?|[前后後][卷巻册冊篇編编集部]|番外篇?|外[传傳]|特[别別]篇|完[结結]篇|序章|[终終]章|全一?[卷巻册冊])';
+
+export const chapterLike = name => new RegExp(
+  `^(?:[\\[【(（]?\\s*(?:\\d+(?:\\.\\d+)?(?:[上中下])?|第\\s*(?:\\d+|[一二三四五六七八九十百千]+)\\s*${VOL_UNIT}|(?:ch(?:apter)?|vol(?:ume)?|ep(?:isode)?|part|tome|v)\\s*\\.?\\s*\\d+(?:\\.\\d+)?|(?:[卷巻册冊话話集])\\s*(?:\\d+|[一二三四五六七八九十百千]+)|${CJK_PART})\\s*${END_TAG}\\s*[\\]】)）]?)$`,
+  'i'
+).test(String(name ?? '').trim());
 
 // Entries only contain relative paths and lazy file getters, never file contents.
 const nfc = s => (/^[\x00-\x7f]*$/.test(s) ? s : s.normalize('NFC'));
 
-const EXPLICIT_VOLUME_RE = /^(.*?)[\s._\-—–]*?(?:[\[【(（]\s*((?:第\s*(?:\d+|[一二三四五六七八九十百千]+)\s*[卷册话集回部篇]|(?:vol(?:ume)?|ch(?:apter)?|ep(?:isode)?|part|tome|v)\s*\.?\s*\d+(?:\.\d+)?|(?:卷|册|话|集)\s*(?:\d+|[一二三四五六七八九十百千]+)|[上中下]册|番外篇?|外传|完结篇|全一?[卷册]|\d+(?:\.\d+)?))\s*[\]】)）]|((?:第\s*(?:\d+|[一二三四五六七八九十百千]+)\s*[卷册话集回部篇]|(?:vol(?:ume)?|ch(?:apter)?|ep(?:isode)?|part|tome)\s*\.?\s*\d+(?:\.\d+)?|(?<=[\s._\-—–])v\s*\.?\s*\d+(?:\.\d+)?|(?<=[\s._\-—–])(?:卷|册|话|集)\s*(?:\d+|[一二三四五六七八九十百千]+)|(?<=[\s._\-—–])(?:[上中下]册|番外篇?|外传|完结篇))))\s*$/i;
-const SEPARATED_NUMBER_RE = /^(.*?)[\s._\-—–]+(\d{1,4}(?:\.\d+)?)\s*$/;
-const VOLUME_NUM_RE = /(?:第\s*(\d+(?:\.\d+)?)\s*[卷册话集回部篇]?|(?:vol(?:ume)?|ch(?:apter)?|ep(?:isode)?|part|tome|v)\s*\.?\s*(\d+(?:\.\d+)?)|(?:卷|册|话|集)\s*(\d+(?:\.\d+)?)|[\[【(（]\s*(\d+(?:\.\d+)?)\s*[\]】)）]|(?:^|[\s._\-—–]+)(\d+(?:\.\d+)?)\s*$)/i;
+const EXPLICIT_VOLUME_RE = new RegExp(
+  `^(.*?)[\\s._\\-—–]*?(?:` +
+    `[\\[【(（]\\s*((?:第\\s*(?:\\d+|[一二三四五六七八九十百千]+)\\s*${VOL_UNIT}|(?:vol(?:ume)?|ch(?:apter)?|ep(?:isode)?|part|tome|v)\\s*\\.?\\s*\\d+(?:\\.\\d+)?|(?:[卷巻册冊话話集])\\s*(?:\\d+|[一二三四五六七八九十百千]+)|${CJK_PART}|\\d+(?:\\.\\d+)?(?:[上中下])?)${END_TAG})\\s*[\\]】)）]` +
+    `|((?:第\\s*(?:\\d+|[一二三四五六七八九十百千]+)\\s*${VOL_UNIT}|(?:vol(?:ume)?|ch(?:apter)?|ep(?:isode)?|part|tome)\\s*\\.?\\s*\\d+(?:\\.\\d+)?|(?:[上中下][卷巻册冊篇編编集部]|[前后後][卷巻册冊篇編编集部]|番外篇?|外[传傳]|特[别別]篇|完[结結]篇|全一?[卷巻册冊])|\\d{1,4}(?:\\.\\d+)?[上中下]|(?<=[\\s._\\-—–~～!！\\]】)）])(?:v\\s*\\.?\\s*\\d+(?:\\.\\d+)?|[卷巻册冊话話集]\\s*(?:\\d+|[一二三四五六七八九十百千]+)|[上中下]|\\d{1,4}(?:\\.\\d+)?\\s*(?:完|\\(完\\)|（完）|\\[完\\]|【完】)))${END_TAG})` +
+  `)\\s*$`,
+  'i'
+);
+const SEPARATED_NUMBER_RE = /^(.*?)[\s._\-—–~～]+(\d{1,4}(?:\.\d+)?)\s*$/;
+const BARE_CJK_TRIAD_RE = /^(.+?)([上中下](?:[\s._\-—–]*[\[【(（]?\s*完\s*[\]】)）]?)?)$/;
+const VOLUME_NUM_RE = /(?:第\s*(\d+(?:\.\d+)?)\s*[卷巻册冊话話集回部篇]?|(?:vol(?:ume)?|ch(?:apter)?|ep(?:isode)?|part|tome|v)\s*\.?\s*(\d+(?:\.\d+)?)|[卷巻册冊话話集]\s*(\d+(?:\.\d+)?)|[\[【(（]\s*(\d+(?:\.\d+)?)(?:[上中下]|完)?\s*[\]】)）]|(?:^|[\s._\-—–~～]+)(\d+(?:\.\d+)?)(?:[上中下]|完)?\s*$)/i;
+
+function chineseNum(s) {
+  const map = { 零:0, 一:1, 二:2, 两:2, 兩:2, 三:3, 四:4, 五:5, 六:6, 七:7, 八:8, 九:9 };
+  if (s === '十') return 10;
+  if (s.startsWith('十') && s.length === 2 && map[s[1]] !== undefined) return 10 + map[s[1]];
+  if (s.endsWith('十') && s.length === 2 && map[s[0]] !== undefined) return map[s[0]] * 10;
+  if (s.length === 3 && s[1] === '十' && map[s[0]] !== undefined && map[s[2]] !== undefined) return map[s[0]] * 10 + map[s[2]];
+  return s.length === 1 && map[s] !== undefined ? map[s] : null;
+}
 
 function extractVolumeNumber(label) {
-  const m = String(label ?? '').trim().match(VOLUME_NUM_RE);
-  if (!m) return null;
-  const raw = m[1] || m[2] || m[3] || m[4] || m[5];
-  if (raw === undefined) return null;
-  const num = Number(raw);
-  return Number.isFinite(num) ? num : null;
+  const s = String(label ?? '').trim();
+  const m = s.match(VOLUME_NUM_RE);
+  if (m) {
+    const raw = m[1] || m[2] || m[3] || m[4] || m[5];
+    if (raw !== undefined) {
+      const num = Number(raw);
+      if (Number.isFinite(num)) return num;
+    }
+  }
+  const cn = s.match(/第\s*([一二三四五六七八九十两兩]+)\s*[卷巻册冊话話集回部篇]/);
+  if (cn) {
+    const num = chineseNum(cn[1]);
+    if (num !== null) return num;
+  }
+  if (/(?:^|[\s._\-—–~～\[【(（])序章/.test(s)) return 0;
+  if (/(?:^|[\s._\-—–~～\[【(（])(?:上(?:[卷巻册冊篇編编集部])?|前[卷巻册冊篇編编集部])(?:[\s._\-—–]*[\[【(（]?\s*(?:完|END|FIN)\s*[\]】)）]?)?[\]】)）]?$/i.test(s)) return 1;
+  if (/(?:^|[\s._\-—–~～\[【(（])中(?:[卷巻册冊篇編编集部])?(?:[\s._\-—–]*[\[【(（]?\s*(?:完|END|FIN)\s*[\]】)）]?)?[\]】)）]?$/i.test(s)) return 2;
+  if (/(?:^|[\s._\-—–~～\[【(（])(?:下(?:[卷巻册冊篇編编集部])?|[后後][卷巻册冊篇編编集部])(?:[\s._\-—–]*[\[【(（]?\s*(?:完|END|FIN)\s*[\]】)）]?)?[\]】)）]?$/i.test(s)) return 3;
+  if (/(?:番外|外[传傳]|特[别別]篇|[终終]章)/.test(s)) return 9999;
+  return null;
 }
 
 function compareVolumes(a, b) {
@@ -41,28 +78,69 @@ export function splitSeriesAndVolume(rawTitle) {
     const volume = separated[2].trim();
     if (base && volume) return { seriesTitle: base, volumeLabel: volume, explicit: false };
   }
+  const triad = title.match(BARE_CJK_TRIAD_RE);
+  if (triad) {
+    const base = triad[1].trim().replace(/[\s._\-—–]+$/, '');
+    const volume = triad[2].trim();
+    if (base && volume) return { seriesTitle: base, volumeLabel: volume, explicit: false };
+  }
   return { seriesTitle: title, volumeLabel: '', explicit: false };
 }
 
+function commonAffixVolumes(tops) {
+  if (tops.length < 2) return null;
+  let prefix = tops[0];
+  for (let i = 1; i < tops.length; i++) {
+    let j = 0;
+    const max = Math.min(prefix.length, tops[i].length);
+    while (j < max && prefix[j] === tops[i][j]) j++;
+    prefix = prefix.slice(0, j);
+    if (!prefix) break;
+  }
+  const rests = tops.map(t => t.slice(prefix.length));
+  let suffix = rests[0];
+  for (let i = 1; i < rests.length; i++) {
+    let j = 0;
+    const a = suffix, b = rests[i];
+    const max = Math.min(a.length, b.length);
+    while (j < max && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+    suffix = a.slice(a.length - j);
+    if (!suffix) break;
+  }
+  const hasAffix = prefix.length >= 2 || suffix.length >= 2;
+  if (!hasAffix) return null;
+  const diffs = rests.map(r => (suffix ? r.slice(0, r.length - suffix.length) : r).trim());
+  if (diffs.some(d => !d || !chapterLike(d))) return null;
+  // Avoid merging distinct titles like 漫画1 / 漫画2 when pure digits follow text without separator or suffix.
+  const allPureDigits = diffs.every(d => /^\d+(?:\.\d+)?$/.test(d));
+  const prefixHasSep = /[\s._\-—–~～!！\[【(（]$/.test(prefix);
+  if (allPureDigits && !suffix && !prefixHasSep) return null;
+  const cleanTitle = prefix.replace(/[\s._\-—–\[【(（]+$/, '').trim();
+  const labelMap = new Map(tops.map((t, i) => [t, diffs[i]]));
+  return { single: true, seriesTitle: cleanTitle, labelMap };
+}
+
 function detectSingleSeriesRoot(tops) {
-  if (!tops.length) return { single: false, seriesTitle: '' };
-  if (tops.every(chapterLike)) return { single: true, seriesTitle: '' };
-  if (tops.length < 2) return { single: false, seriesTitle: '' };
+  if (!tops.length) return { single: false, seriesTitle: '', labelMap: null };
+  if (tops.every(chapterLike)) return { single: true, seriesTitle: '', labelMap: null };
+  if (tops.length < 2) return { single: false, seriesTitle: '', labelMap: null };
   let sharedKey = '';
   let sharedTitle = '';
+  let ok = true;
   for (const name of tops) {
     if (chapterLike(name)) continue;
     const parsed = splitSeriesAndVolume(name);
-    if (!parsed.volumeLabel) return { single: false, seriesTitle: '' };
+    if (!parsed.volumeLabel) { ok = false; break; }
     const k = parsed.seriesTitle.toLowerCase();
     if (!sharedKey) {
       sharedKey = k;
       sharedTitle = parsed.seriesTitle;
     } else if (sharedKey !== k) {
-      return { single: false, seriesTitle: '' };
+      ok = false; break;
     }
   }
-  return sharedKey ? { single: true, seriesTitle: sharedTitle } : { single: false, seriesTitle: '' };
+  if (ok && sharedKey) return { single: true, seriesTitle: sharedTitle, labelMap: null };
+  return commonAffixVolumes(tops) || { single: false, seriesTitle: '', labelMap: null };
 }
 
 export function buildLibrary(entries, rootName, sourceId, grouping = 'auto') {
@@ -107,10 +185,15 @@ export function buildLibrary(entries, rootName, sourceId, grouping = 'auto') {
     let chapter = cmap.get(chapterPath);
     if (!chapter) {
       let chapterTitle = chapterPath || '单行本';
-      if (singleBook && rootDetection.seriesTitle && chapterPath && !chapterPath.includes('/')) {
-        const parsed = splitSeriesAndVolume(chapterPath);
-        if (parsed.volumeLabel && parsed.seriesTitle.toLowerCase() === rootDetection.seriesTitle.toLowerCase()) {
-          chapterTitle = /^\d+(?:\.\d+)?$/.test(parsed.volumeLabel) ? `第 ${parsed.volumeLabel} 册` : parsed.volumeLabel;
+      if (singleBook && chapterPath && !chapterPath.includes('/')) {
+        if (rootDetection.labelMap?.has(chapterPath)) {
+          const lbl = rootDetection.labelMap.get(chapterPath);
+          chapterTitle = /^\d+(?:\.\d+)?$/.test(lbl) ? `第 ${lbl} 册` : lbl;
+        } else if (rootDetection.seriesTitle) {
+          const parsed = splitSeriesAndVolume(chapterPath);
+          if (parsed.volumeLabel && parsed.seriesTitle.toLowerCase() === rootDetection.seriesTitle.toLowerCase()) {
+            chapterTitle = /^\d+(?:\.\d+)?$/.test(parsed.volumeLabel) ? `第 ${parsed.volumeLabel} 册` : parsed.volumeLabel;
+          }
         }
       }
       chapter = { path: chapterPath, title: chapterTitle, pages: [] };
@@ -120,7 +203,7 @@ export function buildLibrary(entries, rootName, sourceId, grouping = 'auto') {
     chapter.pages.push({ ...image, name });
   }
   for (const book of series.values()) {
-    book.chapters.sort((a, b) => (rootDetection.seriesTitle ? compareVolumes(a.title, b.title) : naturalSort(a.path, b.path)));
+    book.chapters.sort((a, b) => (singleBook ? compareVolumes(a.title, b.title) : naturalSort(a.path, b.path)));
     let total = 0;
     for (const chapter of book.chapters) {
       chapter.pages.sort((a, b) => naturalSort(a.name, b.name));
